@@ -94,11 +94,13 @@ internal static partial class StartupChecks
             throw new Exception($"Smooth scrolling did not settle. Offset {offset} -> {Presented().Viewport.Offset}, fraction {Field<double>(surface, "_scrollFraction")}, overscan {Presented().OverscanAbove.Length}/{Presented().OverscanBelow.Length}.");
         report.Add("PASS composition-driven scrolling settles five history rows and releases overscan.");
 
+        page.ShowFind();
         var find = (TextBox)page.FindName("FindBox");
         find.Text = "history-020";
         Invoke("FindMatch", true, false);
         await WaitAsync(() => !Field<bool>(page, "_findInFlight"), "progressive find in the live page");
         if (!session.HasSelection) throw new Exception("Find did not select its history match.");
+        Invoke("CloseFind");
         session.ClearSelection();
         session.ScrollToBottom();
         await Refresh();

@@ -39,7 +39,7 @@ public sealed partial class MainPage
     private bool _findRefreshQueued;
     private async void RefreshFindHistory(TerminalSession session)
     {
-        if (FindBar.Visibility != Visibility.Visible || !IsLoaded || !_viewActive ||
+        if (FindBar?.Visibility != Visibility.Visible || !IsLoaded || !_viewActive ||
             FindBox.Text.Length == 0 || _findInFlight || session.HistoryVersion == _findHistoryVersion) return;
         var wait = FindRefreshIntervalMs - (Environment.TickCount64 - _findRefreshedAt);
         if (wait > 0)

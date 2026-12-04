@@ -12,7 +12,7 @@ namespace AgentTerm_App;
 public sealed partial class MainPage
 {
     private readonly AgentSessionController _agent;
-    private readonly AgentTimelineView _timelineView = new();
+    private AgentTimelineView? _timelineView;
     private readonly Dictionary<AgentTask, (TerminalSession Session, TerminalAnchor Anchor, AgentTaskCard Card)> _cards = [];
     private readonly AgentStatusBar _agentBar = new();
     private bool _replyIme;
@@ -59,18 +59,20 @@ public sealed partial class MainPage
         if (_state != SessionState.Starting) RefreshOutput(session);
     }
 
+    private void RefreshPromptFont(AgentTimelineView timeline)
+    {
+        if (_promptFont == Terminal.TerminalFontFamily) return;
+        _promptFont = Terminal.TerminalFontFamily;
+        var font = new FontFamily(_promptFont + ", Cascadia Mono, Consolas");
+        AgentReply.FontFamily = PromptGlyph.FontFamily = PromptHint.FontFamily = RequestPanel.DetailFont = timeline.Mono = font;
+    }
+
     private void RefreshAgentChrome()
     {
-        if (AgentReply is null || _agent is null) return;
         var session = _session;
-        if (_promptFont != Terminal.TerminalFontFamily)
-        {
-            _promptFont = Terminal.TerminalFontFamily;
-            var font = new FontFamily(_promptFont + ", Cascadia Mono, Consolas");
-            AgentReply.FontFamily = PromptGlyph.FontFamily = PromptHint.FontFamily = RequestPanel.DetailFont = _timelineView.Mono = font;
-        }
+        if (_timelineView is not null) RefreshPromptFont(_timelineView);
         var request = ViewedRequest;
-        var text = AgentReply.Text;
+        var text = AgentReply?.Text ?? "";
         var busy = AgentBusy;
         var readOnly = busy && request is not QuestionRequest { AllowFreeform: true };
         var state = new ChromeState(session?.PromptState ?? ShellPromptState.Unknown, session?.AgentOwnsTerminal == true, session?.AgentEntryAvailable == false,
@@ -89,9 +91,13 @@ public sealed partial class MainPage
                 _ when busy => text.Length > 0 ? PausedReply : "",
                 _ => "Enter send · Shift+Enter new line",
             }),
-            readOnly, AgentReply.FocusState, CanSend(text), request is ApprovalRequest, busy, _agent.CanInterrupt, _agent.State, !_surfaceOpen, _viewActive && IsLoaded);
+            readOnly, AgentReply?.FocusState ?? FocusState.Unfocused, CanSend(text), request is ApprovalRequest, busy, _agent.CanInterrupt, _agent.State, !_surfaceOpen, _viewActive && IsLoaded);
         if (_chrome == state) return;
         _chrome = state;
+        _agentBar.ShowInteract(state.Owns);
+        _agentBar.ShowShellStatus(state.Shell, state.EntryUnavailable);
+        _agentBar.ShowTask(state.Agent, state.TaskShown);
+        if (!_surfaceOpen || AgentReply is null) return;
         if (state.Placeholder is { } placeholder) AgentReply.PlaceholderText = placeholder;
         if (state.Hint is { } hint)
         {
@@ -104,9 +110,6 @@ public sealed partial class MainPage
         SubmitPrompt.Opacity = readOnly ? 0 : 1;
         SubmitPrompt.IsHitTestVisible = !readOnly;
 
-        _agentBar.ShowInteract(state.Owns);
-        _agentBar.ShowShellStatus(state.Shell, state.EntryUnavailable);
-
         StopShortcut.Visibility = state.ApprovalPending ? Visibility.Collapsed : Visibility.Visible;
         var stopTip = state.ApprovalPending ? "Stop the agent's current turn" : "Stop the agent's current turn (Ctrl+C)";
         if (_stopTip != stopTip) { _stopTip = stopTip; ToolTipService.SetToolTip(StopAgentButton, stopTip); }
@@ -116,7 +119,6 @@ public sealed partial class MainPage
         AutomationProperties.SetAccessibilityView(StopAgentButton, busy ? AccessibilityView.Content : AccessibilityView.Raw);
         ToolTipService.SetToolTip(LeaveSurfaceButton, busy ? "Back to the terminal. The agent keeps working."
             : "Back to the terminal. This conversation is saved in its task card.");
-        _agentBar.ShowTask(state.Agent, state.TaskShown);
     }
 
     private bool CanSend(string text)
@@ -155,19 +157,24 @@ public sealed partial class MainPage
         RefreshAgentChrome();
     }
 
+    private void EnsureAgentSurface()
+    {
+        if (_timelineView is not null) return;
+        FindName(nameof(AgentSurface));
+        _timelineView = new AgentTimelineView();
+        RefreshPromptFont(_timelineView);
+        AgentTimelineHost.Children.Add(_timelineView);
+        AgentOutput.VerticalAnchorRatio = 1;
+        AgentOutput.ViewChanged += (_, _) => _followOutput = AgentOutput.ScrollableHeight - AgentOutput.VerticalOffset < 24;
+        AgentTimelineHost.SizeChanged += (_, _) => { if (_followOutput) AgentOutput.ChangeView(null, AgentOutput.ScrollableHeight, null, true); };
+        RequestPanel.Attach(_agent, AgentReply);
+        RequestPanel.ShowTaskRequested += () => { if (_agent.RunningTask is { } owner) OpenSurface(owner, false); };
+    }
+
     private void UpdateSurface(bool active)
     {
-        if (!AgentTimelineHost.Children.Contains(_timelineView))
-        {
-            AgentTimelineHost.Children.Add(_timelineView);
-            AgentOutput.VerticalAnchorRatio = 1;
-            AgentOutput.ViewChanged += (_, _) => _followOutput = AgentOutput.ScrollableHeight - AgentOutput.VerticalOffset < 24;
-            AgentTimelineHost.SizeChanged += (_, _) => { if (_followOutput) AgentOutput.ChangeView(null, AgentOutput.ScrollableHeight, null, true); };
-            // Only the person switches tasks. A request arriving for another task never moves the view or the draft.
-            RequestPanel.ShowTaskRequested += () => { if (_agent.RunningTask is { } owner) OpenSurface(owner, false); };
-        }
         var task = _agent.CurrentTask;
-        _timelineView.Update(_agent, task, active);
+        _timelineView!.Update(_agent, task, active);
         var heading = task is { Turns.Count: > 0 } ? "Agent task" : "New agent task";
         if (_surfaceTitle != (heading, task?.Title))
         {
@@ -181,14 +188,14 @@ public sealed partial class MainPage
     private bool PaneInputFocused()
     {
         var focused = XamlRoot is null ? null : FocusManager.GetFocusedElement(XamlRoot);
-        return ReferenceEquals(focused, AgentReply) || ReferenceEquals(focused, Terminal.Input);
+        return focused is not null && (ReferenceEquals(focused, AgentReply) || ReferenceEquals(focused, Terminal.Input));
     }
 
     private void UpdateInputOwner(bool handoff)
     {
         var next = PromptFocusPolicy.Owner(_surfaceOpen);
         var transfer = PromptFocusPolicy.ShouldTransfer(_inputOwner, next, _viewActive && _inputActive,
-            !_replyIme && FindBar.Visibility != Visibility.Visible, handoff);
+            !_replyIme && FindBar?.Visibility != Visibility.Visible, handoff);
         _inputOwner = next;
         if (!transfer) return;
         UpdateLayout();
@@ -197,6 +204,7 @@ public sealed partial class MainPage
 
     private void OpenSurface(AgentTask task, bool explicitHandoff = true)
     {
+        EnsureAgentSurface();
         _agent.ActivateTask(task);
         if (_surfaceTask != task)
         {

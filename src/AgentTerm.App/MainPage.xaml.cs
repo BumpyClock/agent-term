@@ -136,7 +136,6 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         InitializeComponent();
         _dispatcher = DispatcherQueue;
         InitializeEffects();
-        RequestPanel.Attach(_agent, AgentReply);
         _agentBar.TaskRequested += () => OpenLatestTask();
         _agentBar.InteractRequested += AllowAgentInput;
         _agent.Changed += AgentChanged;
@@ -720,6 +719,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
 
     public void ShowFind()
     {
+        FindName(nameof(FindBar));
         FindBar.Visibility = Visibility.Visible;
         FindBox.Focus(FocusState.Keyboard);
         FindBox.SelectAll();
