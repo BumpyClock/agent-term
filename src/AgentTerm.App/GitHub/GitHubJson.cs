@@ -18,11 +18,16 @@ internal static class GitHubJson
 
     public static JsonElement Parse(ReadOnlyMemory<byte> utf8)
     {
+        using var document = ParseDocument(utf8);
+        return document.RootElement.Clone();
+    }
+
+    public static JsonDocument ParseDocument(ReadOnlyMemory<byte> utf8)
+    {
         if (utf8.Span.StartsWith("﻿"u8)) utf8 = utf8[3..];
         try
         {
-            using var document = JsonDocument.Parse(utf8, Options);
-            return document.RootElement.Clone();
+            return JsonDocument.Parse(utf8, Options);
         }
         catch (JsonException)
         {
