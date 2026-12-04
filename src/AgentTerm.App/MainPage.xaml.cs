@@ -252,11 +252,13 @@ public sealed partial class MainPage : Page, IAsyncDisposable
 
         try
         {
-            UpdateGridSize();
+            Terminal.MeasureCells();
             var session = new TerminalSession(_columns, _rows, Profile);
             _session = session;
             session.OutputAvailable += Session_OutputAvailable;
             AttachEffects(session);
+            session.SetCellPixelSize(_hostCellWidth, _hostCellHeight);
+            _sentGrid = new(_columns, _rows, _hostCellWidth, _hostCellHeight);
             session.SetBottomAnchored(TerminalPreferences.Current.TerminalStartPosition == TerminalStartPosition.Bottom);
             session.SetTheme(CurrentTheme);
             _startup = Task.Run(session.Start);
