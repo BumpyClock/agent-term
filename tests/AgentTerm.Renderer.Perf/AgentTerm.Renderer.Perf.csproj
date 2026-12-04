@@ -23,12 +23,15 @@
     <ProjectReference Include="$(TerminalProject)" />
     <Compile Include="$(TerminalSurfaceSource)" Link="TerminalSurface.cs" />
     <Compile Include="../../src/AgentTerm.App/PerformanceCapture.cs" Link="PerformanceCapture.cs" />
+    <Compile Include="../../src/AgentTerm.App/PaneAcrylicBackdrop.cs" Link="PaneAcrylicBackdrop.cs" />
+    <Compile Include="../../src/AgentTerm.App/AcrylicRecipe.cs" Link="AcrylicRecipe.cs" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Automation.cs" Link="TerminalSurface.Automation.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Automation.cs')" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.AutomationText.cs" Link="TerminalSurface.AutomationText.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.AutomationText.cs')" />
     <Compile Include="$(TerminalSurfaceScrollingSource)" Link="TerminalSurface.Scrolling.cs" Condition="Exists('$(TerminalSurfaceScrollingSource)')" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Images.cs" Link="TerminalSurface.Images.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Images.cs')" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Rendering.cs" Link="TerminalSurface.Rendering.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Rendering.cs')" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Presentation.cs" Link="TerminalSurface.Presentation.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Presentation.cs')" />
+    <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.SwapChain.cs" Link="TerminalSurface.SwapChain.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.SwapChain.cs')" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.GlyphRuns.cs" Link="TerminalSurface.GlyphRuns.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.GlyphRuns.cs')" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.BoxGlyphs.cs" Link="TerminalSurface.BoxGlyphs.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.BoxGlyphs.cs')" />
     <Compile Include="$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Decorations.cs" Link="TerminalSurface.Decorations.cs" Condition="Exists('$([System.IO.Path]::GetDirectoryName($(TerminalSurfaceSource)))/TerminalSurface.Decorations.cs')" />

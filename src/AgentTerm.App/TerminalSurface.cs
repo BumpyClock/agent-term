@@ -125,6 +125,7 @@ public sealed partial class TerminalSurface : UserControl
     {
         if (_acrylicBackground == enabled) return;
         _acrylicBackground = enabled;
+        UpdatePresenter();
         UpdateHostBackground();
         RequestRaster();
     }
@@ -219,8 +220,8 @@ public sealed partial class TerminalSurface : UserControl
 
     private void AttachCanvas()
     {
-        if (_cursorCanvas is not null) return;
         AttachRaster();
+        if (_cursorCanvas is not null) return;
         var cursor = new CanvasControl
         {
             IsHitTestVisible = false, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top,

@@ -36,6 +36,23 @@ internal static partial class Program
         terminal.Find("", true); terminal.ClearSelection(); await Check("search-highlight-cleared");
         Write("\x1b[1;8HX"); await Check("sparse-edit");
         await VerifyOnScreenAsync(window, surface, probe, "the pane");
+        var setBackdrop = typeof(TerminalSurface).GetMethod("SetExternalBackdropAttached", Private);
+        if (setBackdrop is not null && Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
+        {
+            var root = (Microsoft.UI.Xaml.Controls.Panel)window.Content;
+            using var backdrop = new PaneAcrylicBackdrop();
+            backdrop.UpdateMaterial(Windows.UI.Color.FromArgb(255, 24, 96, 168), 1);
+            var host = new Microsoft.UI.Xaml.Controls.SystemBackdropElement { SystemBackdrop = backdrop };
+            backdrop.AttachmentChanged += () => setBackdrop.Invoke(surface, [backdrop.IsAttached]);
+            root.Children.Insert(0, host);
+            await WaitForAsync(() => backdrop.IsAttached, "the pane's external backdrop to attach");
+            await Check("external-backdrop-attached");
+            await VerifyOnScreenAsync(window, surface, probe, "the pane over its system backdrop", externalBackdrop: true);
+            root.Children.Remove(host);
+            await WaitForAsync(() => !backdrop.IsAttached, "the pane's external backdrop to detach");
+            await Check("external-backdrop-detached");
+            await VerifyOnScreenAsync(window, surface, probe, "the pane over XAML after its backdrop detached");
+        }
         Write("\x1b[1;1Hdrop");
         terminal.ReadFrame();
         Write("\x1b[2;1Hnext"); await Check("dropped-intermediate-frame");
@@ -390,7 +407,7 @@ internal static partial class Program
         await WaitForAsync(() => probe.HasResources, "pane A to reattach after closing while held");
     }
 
-    private static async Task VerifyOnScreenAsync(Window window, TerminalSurface surface, SurfaceProbe probe, string name)
+    private static async Task VerifyOnScreenAsync(Window window, TerminalSurface surface, SurfaceProbe probe, string name, bool externalBackdrop = false)
     {
         var readback = await probe.ReadRasterAsync() ?? throw new Exception("No raster to compare on screen.");
         var frame = readback.Frame ?? throw new Exception("The readback has no frame.");
@@ -417,7 +434,8 @@ internal static partial class Program
                     expected[index + channel] = (byte)Math.Min(255, expected[index + channel] + (cover * backdrop[channel] + 127) / 255);
             }
             if (translucent == 0) throw new Exception($"The transparent raster of {name} has no translucent pixels to composite.");
-            root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, backdrop[2], backdrop[1], backdrop[0]));
+            if (!externalBackdrop)
+                root.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Windows.UI.Color.FromArgb(255, backdrop[2], backdrop[1], backdrop[0]));
         }
         try
         {

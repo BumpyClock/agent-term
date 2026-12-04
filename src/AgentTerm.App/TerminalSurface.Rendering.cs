@@ -7,15 +7,12 @@ using System.Threading;
 using System.Threading.Tasks;
 using AgentTerm.Terminal;
 using Microsoft.Graphics.Canvas;
-using Microsoft.Graphics.Canvas.UI.Composition;
-using Microsoft.Graphics.DirectX;
 using Microsoft.UI.Composition;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Hosting;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
-using Windows.Graphics;
 using Windows.Graphics.Imaging;
 using Windows.UI;
 
@@ -43,24 +40,40 @@ public sealed partial class TerminalSurface
         bool IsDeviceLost(int hresult);
     }
 
-    private sealed record RasterOwner(Rasterizer Rasterizer, CanvasDevice Device, CanvasDevice PresentationDevice,
-        CompositionGraphicsDevice Graphics, CompositionDrawingSurface Surface, CompositionSurfaceBrush Brush, SpriteVisual Visual,
-        SharedRasterSink Sink)
+    private interface IPanePresenter : IRasterSink, IDisposable
     {
-        internal void Detach()
-        {
-            Visual.Dispose();
-            Brush.Dispose();
-            Surface.Dispose();
-            Graphics.Dispose();
-        }
+        ICompositionSurface Surface { get; }
+        void DetachVisualResources() { }
+    }
 
+    private sealed record RasterOwner(Rasterizer Rasterizer, CanvasDevice Device, IPanePresenter Presenter,
+        CompositionSurfaceBrush Brush, SpriteVisual Visual)
+    {
         internal void Release()
         {
-            Sink.Dispose();
-            PresentationDevice.Dispose();
+            Presenter.Dispose();
             Device.Dispose();
         }
+    }
+
+    private bool _hasExternalBackdrop;
+
+    // WinUI punches a hole in XAML behind external swap chains. Translucent pixels need its drawing surface
+    // unless the intended underlay is itself external (the pane's attached system backdrop).
+    private bool CanUseSwapChain => !_acrylicBackground || _hasExternalBackdrop;
+
+    internal void SetExternalBackdropAttached(bool attached)
+    {
+        if (_hasExternalBackdrop == attached) return;
+        _hasExternalBackdrop = attached;
+        UpdatePresenter();
+    }
+
+    private void UpdatePresenter()
+    {
+        if (_raster is not { } owner || CanUseSwapChain == (owner.Presenter is SwapChainSink)) return;
+        ReleaseRaster();
+        if (!_suspended && IsLoaded) AttachRaster();
     }
 
     private readonly Microsoft.UI.Xaml.Controls.Border _rasterHost = new() { IsHitTestVisible = true };
@@ -87,28 +100,40 @@ public sealed partial class TerminalSurface
     {
         if (_raster is not null) return;
         var device = new CanvasDevice();
-        var presentationDevice = new CanvasDevice();
-        var compositor = ElementCompositionPreview.GetElementVisual(_rasterHost).Compositor;
-        var graphics = CanvasComposition.CreateCompositionGraphicsDevice(compositor, presentationDevice);
-        var surface = graphics.CreateDrawingSurface2(new SizeInt32(0, 0), DirectXPixelFormat.B8G8R8A8UIntNormalized, DirectXAlphaMode.Premultiplied);
-        var sink = new SharedRasterSink(device, presentationDevice, surface);
-        var brush = compositor.CreateSurfaceBrush(surface);
-        _brushScale = Vector2.One;
-        brush.Stretch = CompositionStretch.None;
-        brush.HorizontalAlignmentRatio = 0;
-        brush.VerticalAlignmentRatio = 0;
-        brush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.NearestNeighbor;
-        var visual = compositor.CreateSpriteVisual();
-        visual.RelativeSizeAdjustment = Vector2.One;
-        visual.Brush = brush;
-        ElementCompositionPreview.SetElementChildVisual(_rasterHost, visual);
         var dispatcher = DispatcherQueue;
+        IPanePresenter? presenter = null;
+        CompositionSurfaceBrush? brush = null;
+        SpriteVisual? visual = null;
         RasterOwner? owner = null;
-        var rasterizer = new Rasterizer(device, sink,
-            action => dispatcher.TryEnqueue(new DispatcherQueueHandler(action)),
-            presentation => OnRasterPresented(owner!, presentation),
-            (error, deviceLost) => OnRasterFailed(owner!, error, deviceLost));
-        owner = new RasterOwner(rasterizer, device, presentationDevice, graphics, surface, brush, visual, sink);
+        try
+        {
+            var compositor = ElementCompositionPreview.GetElementVisual(_rasterHost).Compositor;
+            presenter = CanUseSwapChain ? new SwapChainSink(device, compositor) : new SharedRasterSink(device, compositor);
+            brush = compositor.CreateSurfaceBrush(presenter.Surface);
+            _brushScale = Vector2.One;
+            brush.Stretch = CompositionStretch.None;
+            brush.HorizontalAlignmentRatio = 0;
+            brush.VerticalAlignmentRatio = 0;
+            brush.BitmapInterpolationMode = CompositionBitmapInterpolationMode.NearestNeighbor;
+            visual = compositor.CreateSpriteVisual();
+            visual.RelativeSizeAdjustment = Vector2.One;
+            visual.Brush = brush;
+            var rasterizer = new Rasterizer(device, presenter,
+                action => dispatcher.TryEnqueue(new DispatcherQueueHandler(action)),
+                presentation => OnRasterPresented(owner!, presentation),
+                (error, deviceLost) => OnRasterFailed(owner!, error, deviceLost));
+            owner = new RasterOwner(rasterizer, device, presenter, brush, visual);
+            ElementCompositionPreview.SetElementChildVisual(_rasterHost, visual);
+        }
+        catch
+        {
+            visual?.Dispose();
+            brush?.Dispose();
+            presenter?.DetachVisualResources();
+            presenter?.Dispose();
+            device.Dispose();
+            throw;
+        }
         _raster = owner;
         UpdateHostBackground();
         dispatcher.TryEnqueue(() =>
@@ -133,7 +158,9 @@ public sealed partial class TerminalSurface
         if (hadBlinkingText) BlinkingTextChanged?.Invoke();
         if (owner is null) return;
         ElementCompositionPreview.SetElementChildVisual(_rasterHost, null);
-        owner.Detach();
+        owner.Visual.Dispose();
+        owner.Brush.Dispose();
+        owner.Presenter.DetachVisualResources();
         owner.Rasterizer.Close(owner.Release);
     }
 

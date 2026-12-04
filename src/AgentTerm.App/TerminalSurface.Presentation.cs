@@ -12,9 +12,34 @@ namespace AgentTerm_App;
 
 public sealed partial class TerminalSurface
 {
-    internal sealed class SharedRasterSink(CanvasDevice raster, CanvasDevice presentation, CompositionDrawingSurface surface)
-        : IRasterSink, IDisposable
+    internal sealed class SharedRasterSink : IPanePresenter
     {
+        private readonly CanvasDevice _rasterDevice;
+        private readonly CanvasDevice _presentationDevice;
+        private readonly CompositionGraphicsDevice _graphics;
+        private readonly CompositionDrawingSurface _surface;
+        public ICompositionSurface Surface => _surface;
+
+        internal SharedRasterSink(CanvasDevice rasterDevice, Compositor compositor)
+        {
+            _rasterDevice = rasterDevice;
+            _presentationDevice = new CanvasDevice();
+            CompositionGraphicsDevice? graphics = null;
+            try
+            {
+                graphics = CanvasComposition.CreateCompositionGraphicsDevice(compositor, _presentationDevice);
+                _surface = graphics.CreateDrawingSurface2(new SizeInt32(0, 0), Microsoft.Graphics.DirectX.DirectXPixelFormat.B8G8R8A8UIntNormalized,
+                    Microsoft.Graphics.DirectX.DirectXAlphaMode.Premultiplied);
+                _graphics = graphics;
+            }
+            catch
+            {
+                graphics?.Dispose();
+                _presentationDevice.Dispose();
+                throw;
+            }
+        }
+
         private SharedTexture? _shared;
         private CanvasRenderTarget? _staging;
         private SizeInt32 _surfaceSize;
@@ -23,11 +48,11 @@ public sealed partial class TerminalSurface
         public CanvasRenderTarget CreateRaster(float width, float height, float dpi)
         {
             ReleaseShared();
-            _shared = new SharedTexture(raster, presentation, PixelsOf(width, dpi), PixelsOf(height, dpi));
-            return CanvasRenderTarget.CreateFromDirect3D11Surface(raster, _shared.RasterSurface, dpi);
+            _shared = new SharedTexture(_rasterDevice, _presentationDevice, PixelsOf(width, dpi), PixelsOf(height, dpi));
+            return CanvasRenderTarget.CreateFromDirect3D11Surface(_rasterDevice, _shared.RasterSurface, dpi);
         }
 
-        public bool IsDeviceLost(int hresult) => presentation.IsDeviceLost(hresult);
+        public bool IsDeviceLost(int hresult) => _presentationDevice.IsDeviceLost(hresult);
 
         public bool Present(CanvasRenderTarget target, Rect dirtyPixels)
         {
@@ -37,12 +62,12 @@ public sealed partial class TerminalSurface
             if (_staging is null || _staging.SizeInPixels != size)
             {
                 _staging?.Dispose();
-                _staging = new CanvasRenderTarget(presentation, pixels.Width, pixels.Height, 96);
+                _staging = new CanvasRenderTarget(_presentationDevice, pixels.Width, pixels.Height, 96);
                 dirtyPixels = new Rect(0, 0, pixels.Width, pixels.Height);
             }
             if (_surfaceSize != pixels)
             {
-                surface.Resize(pixels);
+                _surface.Resize(pixels);
                 _surfaceSize = pixels;
                 dirtyPixels = new Rect(0, 0, pixels.Width, pixels.Height);
             }
@@ -57,11 +82,17 @@ public sealed partial class TerminalSurface
             if (shared.Holder == SharedHolder.AwaitingPresentation)
             {
                 if (!shared.TryStage(_staging!, _transfer)) return false;
-                using var drawing = CanvasComposition.CreateDrawingSession(surface, _transfer, 96);
+                using var drawing = CanvasComposition.CreateDrawingSession(_surface, _transfer, 96);
                 // Win2D maps the update rectangle's top-left corner to the session origin.
                 drawing.DrawImage(_staging, 0, 0, _transfer, 1, CanvasImageInterpolation.NearestNeighbor, CanvasComposite.Copy);
             }
             return shared.TryReclaim();
+        }
+
+        public void DetachVisualResources()
+        {
+            _surface.Dispose();
+            _graphics.Dispose();
         }
 
         public void Dispose()
@@ -69,6 +100,7 @@ public sealed partial class TerminalSurface
             ReleaseShared();
             _staging?.Dispose();
             _staging = null;
+            _presentationDevice.Dispose();
         }
 
         private void ReleaseShared()
@@ -195,17 +227,17 @@ public sealed partial class TerminalSurface
             }
             finally { Marshal.Release(access); }
         }
-
-        private static IDirect3DSurface Direct3DSurface(nint dxgiSurface)
-        {
-            Marshal.ThrowExceptionForHR(CreateDirect3D11SurfaceFromDXGISurface(dxgiSurface, out var inspectable));
-            try { return MarshalInterface<IDirect3DSurface>.FromAbi(inspectable); }
-            finally { Marshal.Release(inspectable); }
-        }
-
-        [DllImport("d3d11.dll")]
-        private static extern int CreateDirect3D11SurfaceFromDXGISurface(nint dxgiSurface, out nint graphicsSurface);
     }
+
+    private static IDirect3DSurface Direct3DSurface(nint dxgiSurface)
+    {
+        Marshal.ThrowExceptionForHR(CreateDirect3D11SurfaceFromDXGISurface(dxgiSurface, out var inspectable));
+        try { return MarshalInterface<IDirect3DSurface>.FromAbi(inspectable); }
+        finally { Marshal.Release(inspectable); }
+    }
+
+    [DllImport("d3d11.dll")]
+    private static extern int CreateDirect3D11SurfaceFromDXGISurface(nint dxgiSurface, out nint graphicsSurface);
 
     private static unsafe class KeyedMutex
     {

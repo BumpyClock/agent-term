@@ -104,6 +104,7 @@ internal static partial class StartupChecks
                 report.Add("PASS focusing a detached tab is a no-op.");
 
                 var active = (TerminalTab)((TabViewItem)tabs.SelectedItem).Content;
+                var originalPage = active.ActivePage;
                 active.Split(sideBySide: true);
                 await WaitAsync(() => active.CanSplit(sideBySide: false), "second split layout");
                 active.Split(sideBySide: false);
@@ -112,6 +113,10 @@ internal static partial class StartupChecks
                 await active.CloseActivePaneAsync();
                 await WaitAsync(() => active.PaneCount == 2, "rapid split pane close");
                 await AssertOutputAsync(active, report, "split pane");
+                var originalSurface = (TerminalSurface)originalPage.FindName("Terminal");
+                await WaitAsync(() => originalSurface.IsLoaded && originalSurface.PresentedFrame is { } frame &&
+                    ReferenceEquals(frame, Field<TerminalFrame?>(originalPage, "_presentedFrame")),
+                    "the original pane repainting its retained frame after split reparenting without new input");
                 await AssertIndependentPaneSchedulingAsync(active, report);
                 await AssertRasterWorkerIsolationAsync(active, report);
                 await AssertInputDoesNotWaitForCaptureAsync(active, report);
