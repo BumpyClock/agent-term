@@ -133,17 +133,45 @@ internal static class SmartPromptChecks
                 await Task.Delay(25);
             }
         }
+        static string FrameRow(TerminalFrame frame, int row) =>
+            string.Concat(Enumerable.Range(0, frame.Columns).Select(c => frame.Cells[row * frame.Columns + c].Text)).TrimEnd();
         string Row(long screenRow)
         {
             session.ScrollTo(screenRow);
             var frame = session.ReadFrame();
             var row = (int)(screenRow - frame.Viewport.Offset);
-            var text = string.Concat(Enumerable.Range(0, frame.Columns).Select(c => frame.Cells[row * frame.Columns + c].Text)).TrimEnd();
+            var text = FrameRow(frame, row);
             session.ScrollToBottom();
             return text;
         }
         void Check(bool ok, string message) { if (!ok) throw new Exception("Card anchor: " + message); }
-        session.SubmitCommand("Write-Output ('visible-' + 'card')"); await Ready();
+        // The reservation starts on the editable input row, not necessarily the first row after command output.
+        session.SubmitCommand("$global:__AgentTermPrompt = { \"card-header`nPS> \" }; Write-Output ('multi-' + 'card')"); await Ready();
+        // The ready marker can arrive before the prompt text.
+        var promptWait = System.Diagnostics.Stopwatch.StartNew();
+        var prompt = session.ReadFrame();
+        while (prompt.Cursor.Row < 2 || FrameRow(prompt, prompt.Cursor.Row - 2) != "multi-card" ||
+            FrameRow(prompt, prompt.Cursor.Row - 1) != "card-header" || FrameRow(prompt, prompt.Cursor.Row) != "PS>")
+        {
+            Check(promptWait.Elapsed < TimeSpan.FromSeconds(25), "the multiline fixture did not place the editable input one row below its header");
+            await Task.Delay(25);
+            prompt = session.ReadFrame();
+        }
+        var inputRow = prompt.Viewport.Offset + prompt.Cursor.Row;
+        var multiline = session.ReserveRows() ?? throw new Exception("Card anchor: multiline reservation refused.");
+        await Ready();
+        void CheckMultiline()
+        {
+            var reserved = session.ReadAnchor(multiline) ?? throw new Exception("Card anchor: multiline reservation expired.");
+            Check(Row(reserved - 2) == "multi-card" && Row(reserved - 1) == "" && Row(reserved) == "" && Row(reserved + 1) == "",
+                "the cleared header and both reserved rows stay below the invoking output");
+        }
+        Check(session.ReadAnchor(multiline) == inputRow, "the multiline reservation starts at the original editable input row");
+        CheckMultiline();
+        session.Resize(60, 20); await Task.Delay(500); CheckMultiline();
+        session.Resize(100, 35); await Task.Delay(500); CheckMultiline();
+        session.ReleaseAnchor(multiline);
+        session.SubmitCommand("$global:__AgentTermPrompt = { 'PS> ' }; Write-Output ('visible-' + 'card')"); await Ready();
         var visible = session.ReserveRows() ?? throw new Exception("Card anchor: reservation refused at a ready prompt.");
         await Ready();
         foreach (var (columns, rows) in new[] { ((ushort)60, (ushort)20), ((ushort)100, (ushort)35) })
