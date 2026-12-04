@@ -12,6 +12,7 @@
     <Compile Include="../../src/AgentTerm.App/TrailingThrottle.cs" Link="TrailingThrottle.cs" />
     <Compile Include="../../src/AgentTerm.App/PromptFocusPolicy.cs" Link="PromptFocusPolicy.cs" />
     <Compile Include="../../src/AgentTerm.App/TerminalKeyboardInput.cs" Link="TerminalKeyboardInput.cs" />
+    <Compile Include="../../src/AgentTerm.App/TerminalKeyboardLayout.cs" Link="TerminalKeyboardLayout.cs" />
     <Compile Include="../../src/AgentTerm.App/TerminalCompositionInput.cs" Link="TerminalCompositionInput.cs" />
     <Compile Include="../../src/AgentTerm.App/TerminalPreferences.cs" Link="TerminalPreferences.cs" />
     <Compile Include="../../src/AgentTerm.App/ProgramStatusPresentation.cs" Link="ProgramStatusPresentation.cs" />

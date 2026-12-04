@@ -10,6 +10,7 @@ using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
+using Microsoft.UI.Xaml.Input;
 using Windows.Foundation;
 using Windows.UI;
 using Windows.UI.Text;
@@ -29,17 +30,22 @@ public sealed partial class TerminalSurface : UserControl
     private (Rect Bounds, TerminalCursor Cursor, TerminalCell Cell, TerminalColor? CursorText, bool Focused,
         float CellWidth, float CellHeight, float FontSize, string FontFamily, double GridTop) _cursorContent;
     internal event Action<double>? DrawCompleted;
-    private readonly TextBox _input = new()
+    internal event Action<CharacterReceivedRoutedEventArgs>? PreviewInputCharacter;
+
+    private sealed class InputBox(TerminalSurface surface) : TextBox
     {
-        HorizontalAlignment = HorizontalAlignment.Left,
-        VerticalAlignment = VerticalAlignment.Top,
-        MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), BorderThickness = new Thickness(0),
-        Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent),
-        Opacity = 0, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(FallbackFont), FontSize = 14,
-        IsSpellCheckEnabled = false, IsTextPredictionEnabled = false,
-        ContextFlyout = null, SelectionFlyout = null,
-        AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap
-    };
+        protected override void OnCharacterReceived(CharacterReceivedRoutedEventArgs args)
+        {
+            if (!args.Handled)
+            {
+                surface.PreviewInputCharacter?.Invoke(args);
+                if (args.Handled) return;
+            }
+            base.OnCharacterReceived(args);
+        }
+    }
+
+    private readonly TextBox _input;
     internal TextBox Input => _input;
     public bool FocusInput(FocusState state) => _input.Focus(state);
 
@@ -94,6 +100,17 @@ public sealed partial class TerminalSurface : UserControl
     {
         IsTabStop = false;
         var transparent = new Microsoft.UI.Xaml.Media.SolidColorBrush(Microsoft.UI.Colors.Transparent);
+        _input = new InputBox(this)
+        {
+            HorizontalAlignment = HorizontalAlignment.Left,
+            VerticalAlignment = VerticalAlignment.Top,
+            MinWidth = 0, MinHeight = 0, Padding = new Thickness(0), BorderThickness = new Thickness(0),
+            Background = transparent,
+            Opacity = 0, FontFamily = new Microsoft.UI.Xaml.Media.FontFamily(FallbackFont), FontSize = 14,
+            IsSpellCheckEnabled = false, IsTextPredictionEnabled = false,
+            ContextFlyout = null, SelectionFlyout = null,
+            AcceptsReturn = true, TextWrapping = TextWrapping.NoWrap
+        };
         _input.Resources["TextControlBackgroundFocused"] = transparent;
         _input.Resources["TextControlBorderBrushFocused"] = transparent;
         _input.Resources["TextControlBorderThemeThicknessFocused"] = new Thickness(0);

@@ -144,6 +144,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         InitializeTerminalAutomation();
         Terminal.Input.TextCompositionEnded += Input_CompositionEnded;
         Terminal.Input.TextChanging += Input_TextChanging;
+        Terminal.PreviewInputCharacter += Input_Character;
         Terminal.AddHandler(UIElement.KeyUpEvent, new KeyEventHandler(Terminal_KeyUp), true);
         Terminal.AddHandler(UIElement.PointerPressedEvent, new PointerEventHandler(Terminal_PointerPressed), true);
         Terminal.AddHandler(UIElement.PointerMovedEvent, new PointerEventHandler(Terminal_PointerMoved), true);
@@ -1292,6 +1293,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
     private void Input_CompositionStarted(TextBox sender, TextCompositionStartedEventArgs args)
     {
         StopSmoothScroll();
+        _keyboard.DiscardPartialText();
         _composition.Start(sender.Text);
         _textKey = null;
         Terminal.SetCompositionVisible(true);
@@ -1311,13 +1313,38 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         catch (Exception exception) { await FailSessionAsync(exception); }
     }
 
+    private async void Input_Character(CharacterReceivedRoutedEventArgs args)
+    {
+        if (_clearingInput || IsComposing || _state != SessionState.Running || _session is not { } session ||
+            _textKey is not { ScanCode: > 0 } physical || Terminal.Input.FocusState == FocusState.Unfocused)
+            return;
+        try
+        {
+            var status = args.KeyStatus;
+            if (status.ScanCode != physical.ScanCode || status.IsExtendedKey != physical.Extended ||
+                !TerminalKeyboardLayout.IsStandardUsLayout() ||
+                _keyboard.PendingAscii(physical, args.Character) is not { } input)
+                return;
+
+            args.Handled = true;
+            _textKey = null;
+            StopSmoothScroll();
+            ForwardKey(session, input);
+            RefreshLocalInput(session);
+        }
+        catch (Exception exception)
+        {
+            if (_session == session && _state != SessionState.Disposed) await FailSessionAsync(exception);
+        }
+    }
+
     private async void Input_TextChanging(TextBox sender, TextBoxTextChangingEventArgs args)
     {
         StopSmoothScroll();
         if (_clearingInput || _composition.IsComposing) return;
         var text = sender.Text;
         var physical = _textKey;
-        _textKey = null;
+        if (text.Length != 1 || !char.IsHighSurrogate(text[0])) _textKey = null;
         ClearInput();
         if (text.Length == 0 || _state != SessionState.Running || _session is not { } session) return;
         try
