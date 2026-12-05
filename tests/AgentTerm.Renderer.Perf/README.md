@@ -2,6 +2,8 @@
 
 This WinUI window runs the production `TerminalSurface` and `TerminalSession` with Python output through real ConPTY. It uses the application's PerMonitorV2 manifest, FiraCode Nerd Font at 14 DIP, bottom anchoring, a transparent terminal background and an animated ProgressRing. It omits production tabs, agent timelines, task cards and window chrome. Its numbers therefore measure the terminal path only, not the full application.
 
+The timed fixture composites transparent text over ordinary XAML. Measure the full app to include the swap-chain path used by opaque terminals and panes with an attached system backdrop.
+
 Run every command below from the repository root in PowerShell 7. Use a fresh output directory for every build and trial.
 
 ## Build.
@@ -96,6 +98,8 @@ To measure a scheduling change, build with `-BaselineRevision` set to the earlie
 ```
 
 This mode draws a scripted sequence through the onscreen Canvas and compares the retained raster with a full redraw after every step. Steps cover sparse edits, erase, wide and combining glyphs, a partial combining edit, selection create, move, extend during output and clear, cursor-only movement, theme, colored and transparent backgrounds, suspend and resume, history scrolling with output while scrolled, enough distinct CJK screens to overflow the glyph cache, shrinking a populated cache without a font reset, font zoom, resize, clear and reverse video. It fails on the first byte that differs and saves both images.
+
+Window capture also checks that translucent glyphs blend over colored XAML and, when supported, a real pane system backdrop. Removing the backdrop must restore XAML blending without replacing the terminal.
 
 ## Presentation evidence.
 

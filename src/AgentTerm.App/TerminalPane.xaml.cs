@@ -134,6 +134,9 @@ internal sealed partial class TerminalPane : UserControl, IDisposable
         UpdateSolidFallback();
     }
 
-    private void UpdateSolidFallback() => SolidSurface.Visibility =
-        _backdrop.IsAttached ? Visibility.Collapsed : Visibility.Visible;
+    private void UpdateSolidFallback()
+    {
+        SolidSurface.Visibility = _backdrop.IsAttached ? Visibility.Collapsed : Visibility.Visible;
+        _page.SetExternalBackdropAttached(_backdrop.IsAttached);
+    }
 }

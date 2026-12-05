@@ -124,6 +124,8 @@ public sealed partial class MainPage : Page, IAsyncDisposable
     public bool CanStopSession => _state is SessionState.Starting or SessionState.Running;
     public bool CanRestartSession => _state == SessionState.Idle;
 
+    internal void SetExternalBackdropAttached(bool attached) => Terminal.SetExternalBackdropAttached(attached);
+
     public MainPage() : this(ShellProfile.Default) { }
 
     public MainPage(ShellProfile profile)
