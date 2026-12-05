@@ -41,11 +41,37 @@ internal static partial class StartupChecks
                 var position = Environment.GetCommandLineArgs().ElementAtOrDefault(2) == "Top" ? TabPosition.Top : TabPosition.Left;
                 var settings = Field<object>(TerminalPreferences.Current, "_settings");
                 settings.GetType().GetProperty("TabPosition")!.SetValue(settings, position.ToString());
+                settings.GetType().GetProperty("DefaultProfileId")!.SetValue(settings, ShellProfile.DiscoverBuiltIn().First().Id);
                 window = new MainWindow();
                 _activeWindow = window;
                 var tabs = (TabView)((FrameworkElement)window.Content).FindName("Tabs");
+                var initialTab = (TerminalTab)((TabViewItem)tabs.SelectedItem).Content;
+                var initialPage = initialTab.ActivePage;
+                var initialSurface = (TerminalSurface)initialPage.FindName("Terminal");
+                (string Actual, string Expected)? startupGeometry = null;
+                initialPage.Loaded += (_, _) =>
+                {
+                    if (startupGeometry is not null || Field<TerminalSession?>(initialPage, "_session") is not { } session) return;
+                    var actual = session.ReadDiagnosticReport().Split('\n')
+                        .First(line => line.StartsWith("Grid ", StringComparison.Ordinal)).TrimEnd();
+                    var width = initialSurface.ActualWidth;
+                    var height = initialSurface.ActualHeight;
+                    var scale = initialSurface.XamlRoot.RasterizationScale;
+                    // Recheck the font metrics without changing the recorded startup grid.
+                    initialSurface.MeasureCells();
+                    var columns = Math.Clamp(Math.Floor(width / initialSurface.CellWidth), 2, 1000);
+                    var rows = Math.Clamp(Math.Floor(height / initialSurface.CellHeight), 1, 1000);
+                    var cellWidth = Math.Max(1, Math.Round(initialSurface.CellWidth * scale));
+                    var cellHeight = Math.Max(1, Math.Round(initialSurface.CellHeight * scale));
+                    startupGeometry = (actual, $"Grid {columns} x {rows}, cell pixels {cellWidth} x {cellHeight}");
+                };
                 window.Activate();
-                await AssertOutputAsync((TerminalTab)((TabViewItem)tabs.SelectedItem).Content, report, "initial " + position);
+                await AssertOutputAsync(initialTab, report, "initial " + position);
+                if (startupGeometry is not { } geometry)
+                    throw new Exception("Did not capture initial shell geometry when the terminal page loaded.");
+                if (geometry.Actual != geometry.Expected)
+                    throw new Exception($"Shell startup used {geometry.Actual} instead of the arranged viewport {geometry.Expected}.");
+                report.Add($"PASS initial {position} shell starts at the arranged viewport. {geometry.Expected}.");
 
                 var profile = new ShellProfile("startup-smoke", "Command Prompt",
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), "/D /Q", Environment.CurrentDirectory);

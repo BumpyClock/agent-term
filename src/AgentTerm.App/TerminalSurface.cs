@@ -8,6 +8,7 @@ using AgentTerm.Terminal;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Text;
 using Microsoft.Graphics.Canvas.UI.Xaml;
+using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
@@ -21,7 +22,7 @@ public sealed partial class TerminalSurface : UserControl
 {
     private const string FallbackFont = "Consolas";
     private static readonly Lazy<string[]> AvailableFonts = new(FindTerminalFonts);
-    private static Task? _fontLookup;
+    private static Task? _cellMeasurementWarmup;
     private CanvasControl? _cursorCanvas;
     private double _cursorOpacity;
     private (Thickness Margin, double Width, double Height) _inputLayout;
@@ -120,13 +121,17 @@ public sealed partial class TerminalSurface : UserControl
         root.Children.Add(_rasterHost);
         root.Children.Add(_input);
         Content = root;
-        PrefetchFonts();
+        PrefetchCellMeasurement();
         _input.GotFocus += (_, _) => UpdateCursorOverlay();
         _input.LostFocus += (_, _) => UpdateCursorOverlay();
         Loaded += (_, _) =>
         {
             TrackXamlRoot(XamlRoot);
-            if (!_suspended) AttachCanvas();
+            // Let the containing page start its shell before creating the pane's render resources.
+            DispatcherQueue.TryEnqueue(DispatcherQueuePriority.Low, () =>
+            {
+                if (IsLoaded && !_suspended) AttachCanvas();
+            });
         };
         Unloaded += (_, _) =>
         {
@@ -149,7 +154,11 @@ public sealed partial class TerminalSurface : UserControl
 
     internal static IReadOnlyList<string> FontFamilies => AvailableFonts.Value;
 
-    private static void PrefetchFonts() => _fontLookup ??= Task.Run(() => AvailableFonts.Value);
+    private static void PrefetchCellMeasurement() => _cellMeasurementWarmup ??= Task.Run(() =>
+    {
+        _ = AvailableFonts.Value;
+        _ = CanvasDevice.GetSharedDevice();
+    });
 
     internal static string ResolveFontFamily(string? preferredFamily) =>
         FontFamilies.FirstOrDefault(name => string.Equals(name, preferredFamily, StringComparison.OrdinalIgnoreCase))
@@ -269,7 +278,7 @@ public sealed partial class TerminalSurface : UserControl
     private void CreateCursorResources(CanvasControl sender, Microsoft.Graphics.Canvas.UI.CanvasCreateResourcesEventArgs args) =>
         _cursorLayouts.Clear();
 
-    private void MeasureCells()
+    internal void MeasureCells()
     {
         using var format = CreateFormat(false, false, _terminalFontSize, TerminalFontFamily);
         using var layout = new CanvasTextLayout(CanvasDevice.GetSharedDevice(), "M", format, 100, 100);
