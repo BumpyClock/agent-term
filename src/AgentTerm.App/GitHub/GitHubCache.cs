@@ -54,7 +54,8 @@ internal static class GitHubCache
             Require(stream.Length > 0 && stream.Length <= MaximumBytes);
             var bytes = new byte[stream.Length];
             Require(stream.ReadAtLeast(bytes, bytes.Length, throwOnEndOfStream: false) == bytes.Length);
-            return Decode(Parse(bytes), (clock ?? TimeProvider.System).GetUtcNow());
+            using var document = ParseDocument(bytes);
+            return Decode(document.RootElement, (clock ?? TimeProvider.System).GetUtcNow());
         }
     }
 

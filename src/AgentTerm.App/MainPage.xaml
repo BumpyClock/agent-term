@@ -25,7 +25,7 @@
         <Grid Grid.Row="2" ColumnSpacing="0">
             <Grid.ColumnDefinitions><ColumnDefinition Width="*" /><ColumnDefinition Width="16" /></Grid.ColumnDefinitions>
             <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="*" /></Grid.RowDefinitions>
-            <Grid x:Name="FindBar" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto,Auto,Auto" RowDefinitions="Auto,Auto"
+            <Grid x:Name="FindBar" x:Load="False" Grid.ColumnSpan="2" ColumnDefinitions="*,Auto,Auto,Auto" RowDefinitions="Auto,Auto"
                   ColumnSpacing="3" RowSpacing="2" Margin="0,0,0,6" Visibility="Collapsed">
                 <Grid.Resources>
                     <Style x:Key="FindActionButton" TargetType="Button">
@@ -78,7 +78,7 @@
             <ScrollBar x:Name="HistoryScrollBar" Grid.Row="1" Grid.Column="1" Orientation="Vertical" Minimum="0" Maximum="0"
                        ValueChanged="HistoryScrollBar_ValueChanged" AutomationProperties.Name="Terminal scrollback" />
         </Grid>
-        <Grid x:Name="AgentSurface" Grid.Row="2" Visibility="Collapsed" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
+        <Grid x:Name="AgentSurface" x:Load="False" Grid.Row="2" Visibility="Collapsed" RowDefinitions="Auto,*,Auto,Auto" RowSpacing="8">
             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="12" MinHeight="32">
                 <Button x:Name="LeaveSurfaceButton" Style="{StaticResource AgentQuietButtonStyle}" Padding="6,2" Click="LeaveSurface_Click"
                         AutomationProperties.Name="Back to terminal">

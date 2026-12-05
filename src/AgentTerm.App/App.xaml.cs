@@ -9,6 +9,8 @@ public partial class App : Application
 
     public App()
     {
+        // Read the saved profile while WinUI builds its application resources.
+        _ = Task.Run(static () => TerminalPreferences.Current);
         InitializeComponent();
     }
 
