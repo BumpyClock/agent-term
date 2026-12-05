@@ -15,10 +15,10 @@ internal static partial class StartupChecks
 {
     private static async Task AssertLibghosttyAsync(TerminalTab tab, List<string> report)
     {
-        KeyboardAutomationChecks.Run();
-        report.Add("PASS UI Automation reads Unicode text and routes native selection.");
         var page = tab.ActivePage;
         var surface = (TerminalSurface)page.FindName("Terminal");
+        KeyboardAutomationChecks.Run(surface.Input);
+        report.Add("PASS UI Automation retains the native input peer, reads Unicode text, and routes native selection.");
         var session = Field<TerminalSession>(page, "_session");
         void Invoke(string name, params object?[] values) => typeof(MainPage).GetMethod(name, BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, values);
         void Emit(string text) => typeof(TerminalSession).GetMethod("ProcessOutput", BindingFlags.Instance | BindingFlags.NonPublic)!

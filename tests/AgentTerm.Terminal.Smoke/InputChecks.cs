@@ -6,6 +6,8 @@ internal static class InputChecks
     public static void Run()
     {
         CheckKeyboardRouting();
+        CheckTextSurrogates();
+        CheckPhysicalAscii();
         CheckComposition();
         InputGapChecks.Run();
         KeyboardSelectionChecks.Run();
@@ -56,7 +58,7 @@ internal static class InputChecks
         terminal.Write("\x1b[?1036h\x1b[?67h"u8);
         Check("\x08"u8, Key(0x08), "Backarrow mode");
 
-        Check("é\rline"u8, terminal.EncodePaste("é\nline"), "Unbracketed paste");
+        Check("é🙂\rline"u8, terminal.EncodePaste("é🙂\nline"), "Unbracketed Unicode paste");
         Check([], terminal.EncodeFocus(true), "Focus reporting disabled");
         terminal.Write("\x1b[?2004h\x1b[?1004h"u8);
         Check("\x1b[200~a\nb [201~ \x1b[201~"u8, terminal.EncodePaste("a\nb\u001b[201~\u0003"),
@@ -97,7 +99,7 @@ internal static class InputChecks
         var composition = new TerminalCompositionInput();
         composition.Start("a");
         Expect(composition.IsComposing, "Composition should stay active while candidates change.");
-        Expect(composition.Finish("a日本語") == "日本語" && !composition.IsComposing,
+        Expect(composition.Finish("a日本語🙂") == "日本語🙂" && !composition.IsComposing,
             "A committed composition should send its final text once without earlier input.");
         Expect(composition.Finish("日本語") == "", "A duplicate completion must not send text again.");
         composition.Start("");
@@ -155,6 +157,81 @@ internal static class InputChecks
         Expect(keyboard.Reset() is [{ Key: 0x1B, Action: TerminalKeyAction.Release }] &&
             keyboard.KeyUp(escape, TerminalModifiers.None) is null,
             "Focus loss should release held terminal keys once and clear pending keyboard state.");
+    }
+
+    private static void CheckTextSurrogates()
+    {
+        var keyboard = new TerminalKeyboardInput();
+        var letter = new TerminalKeyboardInput.PhysicalKey(0x12, false);
+        var escape = new TerminalKeyboardInput.PhysicalKey(0x01, false);
+        var packet = default(TerminalKeyboardInput.PhysicalKey);
+
+        Expect(keyboard.Text(null, "\uDE42") is null, "A lone low surrogate should not send text.");
+        keyboard.KeyDown(packet, 0xFF, TerminalModifiers.None, false, TerminalKeyboardInput.Route.Text);
+        Expect(keyboard.Text(packet, "\uD83D") is null && keyboard.KeyUp(packet, TerminalModifiers.None) is null,
+            "The first half of injected Unicode should not send text or a key release.");
+        keyboard.KeyDown(packet, 0xFF, TerminalModifiers.None, false, TerminalKeyboardInput.Route.Text);
+        Expect(keyboard.Text(packet, "\uDE42") is { Key: 0, Text: "🙂" } && keyboard.KeyUp(packet, TerminalModifiers.None) is null,
+            "Separate injected Unicode changes should produce one supplementary character without a physical release.");
+        Expect(keyboard.Text(null, "\uD83D") is null &&
+            keyboard.Text(null, "é🙂界") is { Key: 0, Text: "é🙂界" } &&
+            keyboard.Text(null, "\uDE42") is null,
+            "Committed text should stay intact and discard an earlier incomplete character.");
+
+        keyboard.KeyDown(letter, 0x45, TerminalModifiers.Shift, false, TerminalKeyboardInput.Route.Text);
+        Expect(keyboard.Text(letter, "\uD83D") is null &&
+            keyboard.Text(letter, "\uDE42") is { Key: 0x45, Text: "🙂", Modifiers: TerminalModifiers.Shift } &&
+            keyboard.KeyUp(letter, TerminalModifiers.None) is { Key: 0x45, Action: TerminalKeyAction.Release },
+            "A split character with a physical key should keep its press metadata and release.");
+
+        Expect(keyboard.Text(null, "\uD83D") is null, "An incomplete character should not send text.");
+        keyboard.KeyDown(escape, 0x1B, TerminalModifiers.None, false, TerminalKeyboardInput.Route.Direct);
+        Expect(keyboard.Text(null, "\uDE42") is null, "An intervening direct key should break a partial character.");
+        Expect(keyboard.Text(null, "\uD83D") is null && keyboard.Reset() is [{ Key: 0x1B, Action: TerminalKeyAction.Release }] &&
+            keyboard.Text(null, "\uDE42") is null,
+            "Focus loss should discard an incomplete character and still release held keys.");
+    }
+
+    private static void CheckPhysicalAscii()
+    {
+        Expect(TerminalKeyboardLayout.IsStandardUsLayout(true, "00000409\0") &&
+            !TerminalKeyboardLayout.IsStandardUsLayout(true, "00020409\0") &&
+            !TerminalKeyboardLayout.IsStandardUsLayout(false, "00000409\0"),
+            "Only a successfully detected standard US layout should bypass the native editor.");
+
+        var keyboard = new TerminalKeyboardInput();
+        var letter = new TerminalKeyboardInput.PhysicalKey(0x12, false);
+        var unknown = new TerminalKeyboardInput.PhysicalKey(0x13, false);
+        var scanless = default(TerminalKeyboardInput.PhysicalKey);
+        const TerminalModifiers shift = TerminalModifiers.Shift;
+        const TerminalModifiers altGr = TerminalModifiers.Control | TerminalModifiers.Alt;
+        const TerminalKeyboardInput.Route text = TerminalKeyboardInput.Route.Text;
+        keyboard.KeyDown(letter, 0x45, shift, false, text, layoutCodepoint: 'e');
+        Expect(keyboard.PendingAscii(unknown, 'E') is null &&
+            keyboard.PendingAscii(letter, 'É') is null &&
+            keyboard.PendingAscii(letter, 'E') is { Key: 0x45, Modifiers: shift, Text: "E", LayoutCodepoint: 'e', Action: TerminalKeyAction.Press } &&
+            keyboard.PendingAscii(letter, 'E') is null,
+            "Only a pending, matched printable ASCII character should be dispatched once.");
+        keyboard.KeyDown(letter, 0x45, shift, true, text, layoutCodepoint: 'e');
+        Expect(keyboard.PendingAscii(letter, 'E') is { Action: TerminalKeyAction.Repeat } &&
+            keyboard.KeyUp(letter, shift) is { Key: 0x45, Action: TerminalKeyAction.Release } &&
+            keyboard.PendingAscii(letter, 'E') is null,
+            "Early character handling must preserve autorepeat and key release.");
+
+        keyboard.KeyDown(letter, 0x45, altGr, false, text, altGr, 'e');
+        Expect(keyboard.PendingAscii(letter, 'E') is null &&
+            keyboard.Text(letter, "€") is { Text: "€", ConsumedModifiers: altGr } &&
+            keyboard.KeyUp(letter, altGr) is { ConsumedModifiers: altGr },
+            "AltGr text must retain the native path and consumed modifiers.");
+        keyboard.KeyDown(letter, 0x45, TerminalModifiers.Control, false, TerminalKeyboardInput.Route.Shortcut);
+        Expect(keyboard.PendingAscii(letter, 'E') is null && keyboard.KeyUp(letter, TerminalModifiers.Control) is null,
+            "A local shortcut must not dispatch a physical character or release.");
+
+        keyboard.KeyDown(letter, 0x45, TerminalModifiers.None, false, text);
+        keyboard.KeyDown(scanless, 0xFF, TerminalModifiers.None, false, text);
+        Expect(keyboard.PendingAscii(letter, 'e') is null && keyboard.Text(letter, "e") is { Text: "e" } &&
+            keyboard.PendingAscii(scanless, 'a') is null && keyboard.Text(scanless, "a") is { Key: 0, Text: "a" },
+            "Unmapped and scanless input must remain available through the native editor.");
     }
 
     private static void Expect(bool condition, string message)

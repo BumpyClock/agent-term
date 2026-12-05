@@ -3,11 +3,17 @@ using AgentTerm_App;
 using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Automation.Provider;
 using Microsoft.UI.Xaml.Automation.Text;
+using Microsoft.UI.Xaml.Controls;
 
 internal static class KeyboardAutomationChecks
 {
-    internal static void Run()
+    internal static void Run(TextBox input)
     {
+        var inputPeer = FrameworkElementAutomationPeer.CreatePeerForElement(input);
+        if (!input.IsLoaded || input.IsReadOnly || inputPeer is not TextBoxAutomationPeer ||
+            inputPeer.GetAutomationControlType() != AutomationControlType.Edit)
+            throw new InvalidOperationException("The mounted terminal input must retain its native editable automation peer.");
+
         using var terminal = new GhosttyTerminal(8, 3);
         terminal.Write("A界é\r\nrow"u8);
         var surface = new TerminalSurface();

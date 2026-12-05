@@ -34,6 +34,7 @@ internal sealed class TerminalKeyboardInput
         // A key already delivered to the application must finish there even if
         // modifiers change during autorepeat and now resemble a local shortcut.
         if (wasDown && held && previous.Forwarded && route == Route.Shortcut) route = previous.Route;
+        if (route != Route.Text) DiscardPartialText();
         bool forwarded = wasDown && held && previous.Forwarded;
         var action = forwarded ? TerminalKeyAction.Repeat : TerminalKeyAction.Press;
         _pressed[physical] = new PressedKey(key, modifiers, action, route, consumedModifiers, layoutCodepoint,
@@ -50,9 +51,27 @@ internal sealed class TerminalKeyboardInput
     internal KeyEvent? Text(PhysicalKey? physical, string text)
     {
         if (text.Length == 0) return null;
+        // A native text change can contain just one half of a supplementary character.
+        if (text.Length == 1 && char.IsSurrogate(text[0]))
+            return Character(physical.GetValueOrDefault(), text[0]);
+
+        DiscardPartialText();
         if (physical is { } key && Rune.TryGetRuneAt(text, 0, out var rune) && rune.Utf16SequenceLength == text.Length)
             return Character(key, (uint)rune.Value);
         return new KeyEvent(0, TerminalModifiers.None, TerminalKeyAction.Press, text);
+    }
+
+    internal void DiscardPartialText() => _highSurrogate = null;
+
+    internal KeyEvent? PendingAscii(PhysicalKey physical, char character)
+    {
+        if (physical.ScanCode == 0 || character is < ' ' or > '~' ||
+            !_pressed.TryGetValue(physical, out var key) || !key.CharacterPending || key.LayoutCodepoint is null ||
+            (key.Modifiers & (TerminalModifiers.Alt | TerminalModifiers.Control | TerminalModifiers.Super)) != 0)
+            return null;
+
+        DiscardPartialText();
+        return ForwardCharacter(physical, key, new Rune(character));
     }
 
     internal KeyEvent? Character(PhysicalKey physical, uint codepoint)
@@ -69,7 +88,7 @@ internal sealed class TerminalKeyboardInput
             return null;
         }
         var high = _highSurrogate;
-        _highSurrogate = null;
+        DiscardPartialText();
         if (codepoint <= char.MaxValue && char.IsLowSurrogate((char)codepoint))
         {
             if (high is not { } pair || pair.Key != physical || !Rune.TryCreate(pair.Value, (char)codepoint, out rune))
@@ -85,6 +104,11 @@ internal sealed class TerminalKeyboardInput
         if (!key.CharacterPending)
             return new KeyEvent(0, TerminalModifiers.None, TerminalKeyAction.Press, rune.ToString());
 
+        return ForwardCharacter(physical, key, rune);
+    }
+
+    private KeyEvent ForwardCharacter(PhysicalKey physical, PressedKey key, Rune rune)
+    {
         _pressed[physical] = key with { Forwarded = true, CharacterPending = false };
         return new KeyEvent(key.Key, key.Modifiers, key.Action, rune.ToString(), physical,
             key.ConsumedModifiers, key.LayoutCodepoint);
@@ -100,7 +124,7 @@ internal sealed class TerminalKeyboardInput
                     Physical: physical, ConsumedModifiers: key.ConsumedModifiers, LayoutCodepoint: key.LayoutCodepoint));
         }
         _pressed.Clear();
-        _highSurrogate = null;
+        DiscardPartialText();
         return releases.ToArray();
     }
 }
