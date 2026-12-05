@@ -14,6 +14,7 @@
     <WindowsAppSDKSelfContained>true</WindowsAppSDKSelfContained>
     <SelfContained>true</SelfContained>
     <PublishTrimmed>false</PublishTrimmed>
+    <PublishReadyToRun Condition="'$(Configuration)' == 'Release'">true</PublishReadyToRun>
     <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
   </PropertyGroup>
   <PropertyGroup Condition="'$(StartupSmoke)' == 'true'">
@@ -39,5 +40,14 @@
   </ItemGroup>
   <ItemGroup>
     <ProjectReference Include="..\AgentTerm.Copilot\AgentTerm.Copilot.csproj" />
+    <PublishReadyToRunExclude Include="GitHub.Copilot.SDK.dll;Microsoft.Windows.SDK.NET.dll" />
   </ItemGroup>
+  <Target Name="PublishAppXamlResources" AfterTargets="ComputeResolvedFilesToPublishList"
+          DependsOnTargets="GetCopyToOutputDirectoryItems">
+    <ItemGroup>
+      <ResolvedFileToPublish Include="$(ProjectPriFullPath)" RelativePath="$(ProjectPriFileName)" CopyToPublishDirectory="PreserveNewest" />
+      <ResolvedFileToPublish Include="@(AllItemsFullPathWithTargetPath->WithMetadataValue('Extension', '.xbf'))"
+                             RelativePath="%(AllItemsFullPathWithTargetPath.TargetPath)" CopyToPublishDirectory="PreserveNewest" />
+    </ItemGroup>
+  </Target>
 </Project>

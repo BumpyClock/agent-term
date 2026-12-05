@@ -129,6 +129,13 @@ Use Windows x64, Windows 10 version 2004 or newer, a .NET 10 SDK, and PowerShell
 dotnet run --project src/AgentTerm.App -p:Platform=x64 -c Release
 ```
 
+For a standalone x64 release with shorter startup, publish the app and run the executable from its output directory. Keep the XAML resources and native libraries beside it.
+
+```powershell
+dotnet publish src/AgentTerm.App -c Release -p:Platform=x64 -o artifacts/publish
+./artifacts/publish/AgentTerm.App.exe
+```
+
 The check script downloads checksum-pinned Ghostty and Zig archives, builds the native DLL and app, and runs shell-icon extraction and WinUI decoding checks, native VT/input/history/search tests, GitHub dashboard parsing, cache, refresh, and presentation checks, real shell integration tests, and Win2D pixel checks. The GitHub checks run inside `AgentTerm.Terminal.Smoke` with fake transports and no network. Images are saved to `artifacts/renderer-smoke.png` and `artifacts/selection-smoke.png`. Generated files stay in ignored `.deps`, `artifacts`, `bin`, and `obj` folders. First native builds take several minutes.
 
 For offscreen decoration pixels only, run `dotnet run --project tests/AgentTerm.Renderer.Smoke -c Release -- --decorations-only`. Add an output directory after the flag to save rasters. The check covers double-underline stroke and gap thickness, opaque coverage, and continuity across cells at 96, 120, 144, and 192 DPI with fractional cell dimensions, grid offsets, Consolas, and Cascadia Mono.
