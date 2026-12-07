@@ -51,8 +51,7 @@ public sealed partial class TerminalSurface
             {
                 _backBuffer?.Dispose();
                 _backBuffer = null;
-                var size = raster.SizeInPixels;
-                _swapChain.ResizeBuffers(size.Width, size.Height, 96);
+                _swapChain.ResizeBuffers(width, height, dpi);
                 _backBuffer = OpenBackBuffer();
                 return raster;
             }

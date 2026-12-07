@@ -99,7 +99,7 @@ To measure a scheduling change, build with `-BaselineRevision` set to the earlie
 
 This mode draws a scripted sequence through the onscreen Canvas and compares the retained raster with a full redraw after every step. Steps cover sparse edits, erase, wide and combining glyphs, a partial combining edit, selection create, move, extend during output and clear, cursor-only movement, theme, colored and transparent backgrounds, suspend and resume, history scrolling with output while scrolled, enough distinct CJK screens to overflow the glyph cache, shrinking a populated cache without a font reset, font zoom, resize, clear and reverse video. It fails on the first byte that differs and saves both images.
 
-Window capture also checks that translucent glyphs blend over colored XAML and, when supported, a real pane system backdrop. Removing the backdrop must restore XAML blending without replacing the terminal.
+Window capture also checks that translucent glyphs blend over colored XAML and, when supported, a real pane system backdrop. It compares the bottom-right cells of both opaque panes and panes with a system backdrop. Run at a display scale such as 125% to exercise the swap chain's DPI transform. Removing the backdrop must restore XAML blending without replacing the terminal.
 
 ## Presentation evidence.
 

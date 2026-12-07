@@ -185,7 +185,9 @@ public sealed partial class TerminalSurface
         _presentation = presentation;
         var presented = presentation.Request.Frame;
         _paintedFrame = _frame is { } current && RasterEquivalent(presented, current) ? current : presented;
-        if (Changed(ref _brushScale, new Vector2(96 / presentation.Request.Metrics.Dpi))) owner.Brush.Scale = _brushScale;
+        // Win2D applies the DPI transform to the swap chain itself.
+        if (owner.Presenter is SharedRasterSink && Changed(ref _brushScale, new Vector2(96 / presentation.Request.Metrics.Dpi)))
+            owner.Brush.Scale = _brushScale;
         DrawCompleted?.Invoke(presentation.PrepareMilliseconds);
         if (PerformanceCapture.Enabled) PerformanceCapture.Record(PerformanceMetric.RasterPreparation, presentation.PrepareMilliseconds, CapturePaneId);
         UpdateCursorOverlay();

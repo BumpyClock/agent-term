@@ -30,6 +30,8 @@ internal static partial class Program
         var fontSize = 14f;
         terminal.SetTheme(TerminalThemes.Resolve("agent-dark", false));
         Write("\x1b[?1049h\x1b[2J\x1b[?25lSparse edits and cached glyphs\r\n\x1b[1;31mBold red\x1b[0m \x1b[3mItalic\x1b[0m é 界 🙂\r\nLast fixture row");
+        var grid = terminal.ReadFrame();
+        Write($"\x1b[{grid.Rows};{grid.Columns - 7}H\x1b[48;2;20;80;140mEdge\x1b[0m");
         await Check("initial");
         terminal.Find("row", true); await Check("search-highlight");
         terminal.Find("glyphs", true); await Check("search-highlight-moved");
@@ -48,6 +50,7 @@ internal static partial class Program
             await WaitForAsync(() => backdrop.IsAttached, "the pane's external backdrop to attach");
             await Check("external-backdrop-attached");
             await VerifyOnScreenAsync(window, surface, probe, "the pane over its system backdrop", externalBackdrop: true);
+            await VerifyOnScreenAsync(window, surface, probe, "the bottom-right cells over the system backdrop", externalBackdrop: true, bottomRight: true);
             root.Children.Remove(host);
             await WaitForAsync(() => !backdrop.IsAttached, "the pane's external backdrop to detach");
             await Check("external-backdrop-detached");
@@ -88,6 +91,7 @@ internal static partial class Program
         Write("\x1b[4;1H\x1b[48;2;20;80;140mColor band\x1b[0m"); await Check("colored-background");
         surface.SetAcrylicBackground(false); transparent = false; await Check("solid-background");
         await VerifyOnScreenAsync(window, surface, probe, "the opaque pane");
+        await VerifyOnScreenAsync(window, surface, probe, "the bottom-right cells of the opaque pane", bottomRight: true);
         surface.SetAcrylicBackground(true); transparent = true; await Check("transparent-background");
 
         terminal.SetImageStorageLimit(TerminalImages.DefaultStorageLimit);
@@ -407,19 +411,26 @@ internal static partial class Program
         await WaitForAsync(() => probe.HasResources, "pane A to reattach after closing while held");
     }
 
-    private static async Task VerifyOnScreenAsync(Window window, TerminalSurface surface, SurfaceProbe probe, string name, bool externalBackdrop = false)
+    private static async Task VerifyOnScreenAsync(Window window, TerminalSurface surface, SurfaceProbe probe, string name,
+        bool externalBackdrop = false, bool bottomRight = false)
     {
         var readback = await probe.ReadRasterAsync() ?? throw new Exception("No raster to compare on screen.");
         var frame = readback.Frame ?? throw new Exception("The readback has no frame.");
         var scale = readback.Dpi / 96;
-        var width = (int)MathF.Floor(Math.Min(frame.Columns, 40) * surface.CellWidth * scale);
-        var top = (int)MathF.Ceiling(Math.Max(0, readback.GridTop) * scale);
-        var height = (int)MathF.Floor(3 * surface.CellHeight * scale);
+        var columns = Math.Min(frame.Columns, bottomRight ? 8 : 40);
+        var visibleRows = TerminalGridGeometry.VisibleRows(frame);
+        var rows = Math.Min(visibleRows, 3);
+        var firstColumn = bottomRight ? frame.Columns - columns : 0;
+        var firstRow = bottomRight ? visibleRows - rows : 0;
+        var left = (int)MathF.Ceiling(firstColumn * surface.CellWidth * scale);
+        var top = (int)MathF.Ceiling(Math.Max(0, readback.GridTop + firstRow * surface.CellHeight) * scale);
+        var width = (int)MathF.Floor((firstColumn + columns) * surface.CellWidth * scale) - left;
+        var height = (int)MathF.Floor((readback.GridTop + (firstRow + rows) * surface.CellHeight) * scale) - top;
         var stride = (int)Math.Round(surface.ActualWidth * scale);
         if (readback.Pixels.Length < (top + height) * stride * 4) throw new Exception("On-screen fixture region exceeds the raster.");
         var expected = new byte[width * height * 4];
         for (var row = 0; row < height; row++)
-            Buffer.BlockCopy(readback.Pixels, (top + row) * stride * 4, expected, row * width * 4, width * 4);
+            Buffer.BlockCopy(readback.Pixels, ((top + row) * stride + left) * 4, expected, row * width * 4, width * 4);
         var root = (Microsoft.UI.Xaml.Controls.Panel)window.Content;
         var background = root.Background;
         byte[] backdrop = [168, 96, 24];
@@ -439,7 +450,7 @@ internal static partial class Program
         }
         try
         {
-            var (matched, differences, sample, actual) = await CompositorCapture.WaitForSurfacePixelsAsync(window, surface, 0, top, width, height, expected,
+            var (matched, differences, sample, actual) = await CompositorCapture.WaitForSurfacePixelsAsync(window, surface, left, top, width, height, expected,
                 TimeSpan.FromSeconds(3), readback.Transparent ? 1 : 0);
             if (!matched)
             {
