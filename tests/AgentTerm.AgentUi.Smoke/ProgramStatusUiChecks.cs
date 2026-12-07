@@ -452,6 +452,15 @@ internal static class ProgramStatusUiChecks
         orphanCard.UpdateLayout();
         var identities = Descendants(orphanCard).OfType<TextBlock>().Select(block => block.Text).ToArray();
         Check(identities.Any(value => value.StartsWith("build/test · ")) && identities.Any(value => value.StartsWith("deploy/test · ")), $"Orphan nested reports with equal leaf names must retain distinct full identities. Visible text: {string.Join(" | ", identities)}");
+        var updated = firstOrphan.Status.UpdatedAt;
+        orphanCard.RefreshAges(updated.AddMinutes(1));
+        var identity = Descendants(orphanCard).OfType<TextBlock>().Single(block => block.Text == "build/test · 1m ago");
+        identity.SelectAll();
+        orphanCard.RefreshAges(updated.AddMinutes(2));
+        Check(identity.SelectedText == "build/test · 1m ago", "A report age refresh must preserve selected identity text.");
+        identity.Select(identity.ContentStart, identity.ContentStart);
+        orphanCard.RefreshAges(updated.AddMinutes(2));
+        Check(identity.Text == "build/test · 2m ago", "The report age must catch up after the selection clears.");
         host.Children.Clear();
     }
 

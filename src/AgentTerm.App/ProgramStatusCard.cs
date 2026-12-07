@@ -72,8 +72,8 @@ internal sealed partial class ProgramStatusCard : Grid
         // Ages are minute-grained, so a half-minute tick keeps them current while the card is open.
         _clock = DispatcherQueue.CreateTimer();
         _clock.Interval = TimeSpan.FromSeconds(30);
-        _clock.Tick += (_, _) => RefreshAges();
-        Loaded += (_, _) => { RefreshAges(); _clock.Start(); };
+        _clock.Tick += (_, _) => RefreshAges(DateTimeOffset.UtcNow);
+        Loaded += (_, _) => { RefreshAges(DateTimeOffset.UtcNow); _clock.Start(); };
         Unloaded += (_, _) => _clock.Stop();
         PreviewKeyDown += (_, e) =>
         {
@@ -166,9 +166,8 @@ internal sealed partial class ProgramStatusCard : Grid
         return string.Join(" · ", parts);
     }
 
-    private void RefreshAges()
+    internal void RefreshAges(DateTimeOffset now)
     {
-        var now = DateTimeOffset.UtcNow;
         foreach (var row in _entries.Values) row.RefreshAge(now);
     }
 
@@ -256,6 +255,7 @@ internal sealed partial class ProgramStatusCard : Grid
 
         internal void RefreshAge(DateTimeOffset now)
         {
+            if (_identity.SelectedText.Length > 0) return;
             var age = ProgramStatusPresentation.Age(_updated, now);
             SetSelectableText(_identity, $"{_identityPrefix}{age}");
             AutomationProperties.SetName(_identity, $"{_identityPrefix}Updated {age}");
