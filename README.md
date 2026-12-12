@@ -122,7 +122,9 @@ The avatar button sits at the right end of the title bar, beside the caption but
 
 ## Build and run
 
-Use Windows x64, Windows 10 version 2004 or newer, a .NET 10 SDK, and PowerShell. Windows SDK/XAML tools restore through NuGet. Internet access is needed for the first build.
+Use Windows 10 version 2004 or newer, the .NET 10 SDK, and PowerShell. The first build needs internet access to restore the Windows SDK and XAML tools through NuGet and download the native dependencies.
+
+On Windows x64, run the full checks and start the app in x64 PowerShell.
 
 ```powershell
 ./scripts/check.ps1
@@ -134,6 +136,14 @@ For a standalone x64 release with shorter startup, publish the app and run the e
 ```powershell
 dotnet publish src/AgentTerm.App -c Release -p:Platform=x64 -o artifacts/publish
 ./artifacts/publish/AgentTerm.App.exe
+```
+
+On Windows ARM64, publish from ARM64 PowerShell so the build can load and verify the native DLL.
+
+```powershell
+./scripts/build-native.ps1 -Platform ARM64
+dotnet publish src/AgentTerm.App -c Release -p:Platform=ARM64 -o artifacts/publish-arm64
+./artifacts/publish-arm64/AgentTerm.App.exe
 ```
 
 The check script downloads checksum-pinned Ghostty and Zig archives, builds the native DLL and app, and runs shell-icon extraction and WinUI decoding checks, native VT/input/history/search tests, GitHub dashboard parsing, cache, refresh, and presentation checks, real shell integration tests, and Win2D pixel checks. The GitHub checks run inside `AgentTerm.Terminal.Smoke` with fake transports and no network. Images are saved to `artifacts/renderer-smoke.png` and `artifacts/selection-smoke.png`. Generated files stay in ignored `.deps`, `artifacts`, `bin`, and `obj` folders. First native builds take several minutes.
@@ -171,7 +181,7 @@ The app is unpackaged and self-contained. Windows App SDK 2.6.5 is pinned. Packa
 
 Pull requests run the shared pre-commit checks and GitHub Actions workflow lint on `boat-small`, without restoring .NET dependencies or compiling the app or native code. Formatting hooks leave third-party license and notice files unchanged. Pushes to `release` or `release/**` run lint first, then the full Linux and Windows builds and smoke tests. Pushes to other branches and tags do not start CI. New commits cancel older runs for the same pull request or release branch. Jobs have time limits, read-only repository permissions, and pinned action versions.
 
-`scripts/check.ps1` validates Windows. `bash scripts/check-linux.sh` validates the portable wrapper on Linux x64 with .NET 10, Python 3, curl, tar, and xz. Release builds use Boat for portable native checks and `windows-latest` for Windows builds and integration. Hosted CI requires the Boat GitHub App; local Boat runs are separate validation.
+`scripts/check.ps1` validates Windows x64. `bash scripts/check-linux.sh` validates the portable wrapper on Linux x64 with .NET 10, Python 3, curl, tar, and xz. Release builds use Boat for portable native checks and `windows-latest` for Windows builds and integration. Hosted CI requires the Boat GitHub App. Local Boat runs are separate validation.
 
 ### Local commit hooks
 
@@ -311,8 +321,8 @@ Windows builds bundle Microsoft's `Microsoft.Windows.Console.ConPTY` package.
 The older system ConPTY dropped OSC capability replies in the integration test;
 the bundled host passes the reply before the following device-attributes reply.
 This is app-local and does not update Windows. Windows executables consuming the
-terminal library must build with a Windows RID (the app and ConPTY smoke harness
-use `win-x64`) so the DLL and its console host resolve from the shipping layout.
+terminal library must target `win-x64` or `win-arm64` so the DLL and its console
+host resolve from the shipping layout.
 
 For a quick PowerShell check, run this command. The blocked report remains during
 the pause; the done report survives the prompt that follows.

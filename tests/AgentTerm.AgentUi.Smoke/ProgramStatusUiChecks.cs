@@ -297,6 +297,21 @@ internal static class ProgramStatusUiChecks
         var tab = new TabViewItem { Header = "Command Prompt" };
         var status = new TabProgramStatus(tab);
         tab.Tag = status;
+        window.Content = new TabView { TabItems = { tab } };
+        await Program.WaitAsync(() => tab.IsLoaded);
+        var codex = Report("", ProgramState.Working, "codex", "Running");
+        status.Update([codex]);
+        foreach (var alert in new[] { ProgramState.Blocked, ProgramState.Error })
+        {
+            var mark = tab.IconSource;
+            status.Update([codex with { Status = codex.Status with { State = alert } }]);
+            Check(tab.IconSource is FontIconSource, "Alerts must replace the Codex mark.");
+            status.Update([codex]);
+            Check(mark is PathIconSource { Data: { } before } &&
+                tab.IconSource is PathIconSource { Data: { } after } && !ReferenceEquals(before, after),
+                $"Resuming after {alert} must restore the Codex mark with fresh geometry.");
+        }
+
         var icon = new ProgramStatusIcon { Tab = tab, HorizontalAlignment = HorizontalAlignment.Left, VerticalAlignment = VerticalAlignment.Top };
         var canvas = new Grid { Width = 160, Height = 48, Padding = new Thickness(12), RequestedTheme = ElementTheme.Dark, Background = new SolidColorBrush(Microsoft.UI.Colors.Black), Children = { icon } };
         window.Content = canvas;
