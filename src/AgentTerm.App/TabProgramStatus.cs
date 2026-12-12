@@ -211,8 +211,8 @@ internal sealed class TabProgramStatus
         if (_app != app)
         {
             _app = app;
-            _programIcon = AgentMarks.For(app);
-            if (_programIcon is null) _ = LoadProgramIconAsync(app);
+            _programIcon = null;
+            if (app is not null && !AgentMarks.Has(app)) _ = LoadProgramIconAsync(app);
         }
         RefreshIcon();
         item.SetValue(DetailsProperty, _presentation.Details);
@@ -220,15 +220,20 @@ internal sealed class TabProgramStatus
         ToolTipService.SetToolTip(item, records.Count == 0 ? null : _suppressedTitleTip);
     }
 
-    private void RefreshIcon() => item.IconSource = Primary?.State switch
+    private void RefreshIcon()
     {
-        ProgramState.Blocked or ProgramState.Error => new FontIconSource { Glyph = _presentation.Glyph },
-        _ => _programIcon ?? _shellIcon
-    };
+        if (Primary?.State is ProgramState.Blocked or ProgramState.Error)
+        {
+            if (_programIcon is PathIconSource) _programIcon = null;
+            item.IconSource = new FontIconSource { Glyph = _presentation.Glyph };
+            return;
+        }
+        _programIcon ??= AgentMarks.For(_app);
+        item.IconSource = _programIcon ?? _shellIcon;
+    }
 
-    private async Task LoadProgramIconAsync(string? app)
+    private async Task LoadProgramIconAsync(string app)
     {
-        if (app is null) return;
         try
         {
             var bytes = await Task.Run(() =>

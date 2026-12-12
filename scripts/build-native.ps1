@@ -1,4 +1,10 @@
+param([ValidateSet('x64', 'ARM64')][string]$Platform = 'x64')
+
 $ErrorActionPreference = 'Stop'
+if ([Runtime.InteropServices.RuntimeInformation]::ProcessArchitecture.ToString() -ne $Platform) {
+    throw "Run this build in $Platform PowerShell so the version probe can load the DLL."
+}
+$rid = "win-$($Platform.ToLowerInvariant())"
 $root = Split-Path $PSScriptRoot -Parent
 $deps = Join-Path $root '.deps'
 $manifest = Get-Content (Join-Path $root 'native-dependencies.json') -Raw | ConvertFrom-Json
@@ -35,14 +41,15 @@ function Confirm-Signature($archive, $signatureUrl, $publicKey) {
     }
 }
 
-function Expand-Stamped($archive, $hash, $directory, $extract) {
+function Expand-Stamped($archive, $hash, $directory) {
     $stamp = Join-Path $directory '.agentterm-archive-sha256'
     if ((Test-Path $stamp) -and (Get-Content $stamp -Raw).Trim() -eq $hash) { return }
     if (Test-Path $directory) { Remove-Item $directory -Recurse -Force }
     $staging = Join-Path $deps ('extract-' + [Guid]::NewGuid().ToString('N'))
     New-Item -ItemType Directory $staging | Out-Null
     try {
-        & $extract $archive $staging
+        & tar -xf $archive -C $staging
+        if ($LASTEXITCODE -ne 0) { throw "Failed to extract $archive." }
         $expanded = Join-Path $staging (Split-Path $directory -Leaf)
         if (-not (Test-Path $expanded)) { throw "Archive $archive did not contain $(Split-Path $directory -Leaf)." }
         Move-Item $expanded $directory
@@ -52,25 +59,18 @@ function Expand-Stamped($archive, $hash, $directory, $extract) {
 
 $ghostty = $manifest.ghostty
 $sourceArchive = Join-Path $deps "libghostty-vt-$($ghostty.version).tar.gz"
-$zigArchive = Join-Path $deps "zig-x86_64-windows-$($manifest.zig.version).zip"
+$zigPackage = $manifest.zig.$rid
+$zigArchive = Join-Path $deps (Split-Path $zigPackage.url -Leaf)
 Get-VerifiedArchive $ghostty.url $ghostty.sha256 $sourceArchive
 if ($ghostty.signature) { Confirm-Signature $sourceArchive $ghostty.signature $ghostty.minisignPublicKey }
-Get-VerifiedArchive $manifest.zig.windows.url $manifest.zig.windows.sha256 $zigArchive
+Get-VerifiedArchive $zigPackage.url $zigPackage.sha256 $zigArchive
 
 $source = Join-Path $deps "libghostty-vt-$($ghostty.version)"
-$zigDir = Join-Path $deps "zig-x86_64-windows-$($manifest.zig.version)"
-Expand-Stamped $sourceArchive $ghostty.sha256 $source {
-    param($archive, $destination)
-    & tar -xzf $archive -C $destination
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to extract Ghostty source.' }
-}
-Expand-Stamped $zigArchive $manifest.zig.windows.sha256 $zigDir {
-    param($archive, $destination)
-    & tar -xf $archive -C $destination
-    if ($LASTEXITCODE -ne 0) { throw 'Failed to extract Zig.' }
-}
+$zigDir = Join-Path $deps ([IO.Path]::GetFileNameWithoutExtension($zigArchive))
+Expand-Stamped $sourceArchive $ghostty.sha256 $source
+Expand-Stamped $zigArchive $zigPackage.sha256 $zigDir
 
-$prefix = if ($env:AGENTTERM_NATIVE_PREFIX) { $env:AGENTTERM_NATIVE_PREFIX } else { Join-Path $root 'artifacts/native/win-x64' }
+$prefix = if ($env:AGENTTERM_NATIVE_PREFIX) { $env:AGENTTERM_NATIVE_PREFIX } else { Join-Path $root "artifacts/native/$rid" }
 $builder = Join-Path $deps 'agentterm-native'
 New-Item -ItemType Directory -Force $builder | Out-Null
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'native/build.zig') -Destination (Join-Path $builder 'build.zig') -Force
@@ -89,7 +89,7 @@ Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'native/build.zig') -Destination
 Remove-Item -LiteralPath (Join-Path $prefix 'native-build.json') -Force -ErrorAction SilentlyContinue
 Push-Location $builder
 try {
-    & (Join-Path $zigDir 'zig.exe') build -Doptimize=ReleaseFast -Dtarget=x86_64-windows-gnu --prefix $prefix --cache-dir (Join-Path $source '.zig-cache') --summary all
+    & (Join-Path $zigDir 'zig.exe') build -Doptimize=ReleaseFast "-Dtarget=$($zigPackage.target)" --prefix $prefix --cache-dir (Join-Path $source '.zig-cache') --summary all
     if ($LASTEXITCODE -ne 0) { throw "Native build failed with exit code $LASTEXITCODE." }
 } finally { Pop-Location }
 $dll = Join-Path $prefix 'bin/ghostty-vt.dll'

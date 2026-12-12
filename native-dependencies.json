@@ -8,9 +8,15 @@
   },
   "zig": {
     "version": "0.17.0",
-    "windows": {
+    "win-x64": {
+      "target": "x86_64-windows-gnu",
       "url": "https://ziglang.org/download/0.17.0/zig-x86_64-windows-0.17.0.zip",
       "sha256": "b5663f69581dcf391293fbf16c06cb80d81d806545ce618b4d0bab7f0eb8c428"
+    },
+    "win-arm64": {
+      "target": "aarch64-windows-gnu",
+      "url": "https://ziglang.org/download/0.17.0/zig-aarch64-windows-0.17.0.zip",
+      "sha256": "0a59d91fa1cb40cf068e9b0954434ce973500c7a2ea749f1e01af62cdab52d26"
     },
     "linux": {
       "url": "https://ziglang.org/download/0.17.0/zig-x86_64-linux-0.17.0.tar.xz",
