@@ -1,4 +1,4 @@
-# Agent Term
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/AgentTerm.Dark.png"><img src="docs/AgentTerm.png" width="36" height="36" alt=""></picture> Agent Term
 
 Program titles omit directional controls and shell executable paths before applying the display length limit. Unicode grapheme joiners remain intact. Program status marks follow high contrast changes even without new reports. Nested task reports without visible parents retain their full IDs so equal task names remain distinguishable.
 
@@ -81,7 +81,7 @@ This is a base terminal experience, not complete Windows Terminal compatibility.
 
 Choose **Settings > Tabs > Tab position > Left**, then **Save**, to show tabs in a sidebar. Open tabs, their shells, split panes, and the selected tab stay as they are. The change applies to the open window immediately and persists for future launches. Choose **Top** to return to the original tab strip. Settings without a saved position, or with an unknown value, keep tabs on top.
 
-Both tab layouts show the app icon and **AgentTerm** at the top left of the title bar, rather than repeating the selected shell name. With left tabs, the new-tab button and profile dropdown sit above the first sidebar tab. Settings has its own gear immediately left of the GitHub avatar, outside the profile dropdown.
+Both tab layouts show the app icon and **AgentTerm** at the top left of the title bar, rather than repeating the selected shell name. The title bar, taskbar, and Settings window icons switch between the light and dark icon with the app theme; the executable icon in Explorer stays light. With left tabs, the new-tab button and profile dropdown sit above the first sidebar tab. Settings has its own gear immediately left of the GitHub avatar, outside the profile dropdown.
 
 The sidebar uses the top strip's pill shape and native theme resources for selection, hover, and pressed colors. The selected tab is bold and carries the accent selection indicator used by Windows navigation lists. Standard themes also fill and outline it. In high contrast the indicator uses the system highlight color, and the row outline is reserved for keyboard focus. Long titles end with an ellipsis; hovering a shortened title shows it in full. The title bar keeps the app branding, window drag area, Settings gear, GitHub avatar, and caption buttons. The new-tab button above the list lines up with the sidebar icons. When the window is narrower than 680 DIPs, the sidebar collapses to shell icons. Each icon's tooltip shows the tab title and names the right-click and Shift+F10 tab actions and Ctrl+F4 close shortcut, while the title bar keeps the app name. Many tabs scroll inside the sidebar between the pane card's top and bottom edges. The sidebar scrolls to the selected tab when the selection changes, when Ctrl+Shift+E focuses it, and when Left is applied. Title changes, closing other tabs, and reordering leave the scroll position alone. UI Automation reports the sidebar as a tab control with tab items, the same roles as the top strip.
 
@@ -223,8 +223,6 @@ CI runs this same configuration over all tracked files. Local hook environments 
 - [Boat CI](https://docs.boat.dev/ci).
 
 Ghostty is MIT licensed. Keep its license and bundled dependency notices with redistributed native binaries. Generated Ghostty binaries are not committed.
-
-The application uses the unmodified Windows Terminal stable icon by Microsoft. Its CC BY-ND 4.0 license and source attribution ship in `Assets/WindowsTerminal.LICENSE.txt` and `Assets/WindowsTerminal.NOTICE.txt`.
 
 The acrylic tint and luminosity calculation is adapted from Microsoft's MIT-licensed WinUI source. Its attribution and license ship in `Assets/AcrylicRecipe.LICENSE.txt`.
 

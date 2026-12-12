@@ -47,6 +47,7 @@ public sealed partial class MainWindow : Window
         {
             SetTitleBar(TabDragRegion);
             ApplyCaptionTheme();
+            ApplyAppIcon();
             int hostBackdropEnabled = 1;
             _ = DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(this), 17,
                 in hostBackdropEnabled, sizeof(int));
@@ -54,9 +55,10 @@ public sealed partial class MainWindow : Window
         WindowRoot.ActualThemeChanged += (_, _) =>
         {
             ApplyCaptionTheme();
+            ApplyAppIcon();
             ConfigurePreview();
         };
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
+        AppIcon.Apply(AppWindow, WindowRoot.ActualTheme);
         AppWindow.Resize(new SizeInt32(1040, 760));
         SystemBackdrop = new MicaBackdrop();
         var statusTimer = DispatcherQueue.CreateTimer();
@@ -95,6 +97,12 @@ public sealed partial class MainWindow : Window
         _ = AddDefaultTabAsync();
         AppWindow.Closing += Window_Closing;
         Closed += (_, _) => _settingsWindow?.Close();
+    }
+
+    private void ApplyAppIcon()
+    {
+        AppIcon.Apply(AppWindow, WindowRoot.ActualTheme);
+        TitleBarAppIcon.Source = new BitmapImage(AppIcon.Uri(WindowRoot.ActualTheme));
     }
 
     private void ConfigurePreview() =>

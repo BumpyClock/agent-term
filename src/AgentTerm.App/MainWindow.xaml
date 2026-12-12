@@ -487,7 +487,7 @@
             </TabView.Resources>
             <TabView.TabStripHeader>
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="12,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False">
-                    <Image Source="ms-appx:///Assets/AppIcon.ico" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
+                    <Image x:Name="TitleBarAppIcon" Source="ms-appx:///Assets/AgentTerm.ico" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
                     <TextBlock Text="AgentTerm" VerticalAlignment="Center" FontSize="{ThemeResource TabViewItemHeaderFontSize}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                 </StackPanel>
