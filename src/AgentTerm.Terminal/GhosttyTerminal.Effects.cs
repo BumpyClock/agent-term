@@ -126,8 +126,11 @@ public sealed partial class GhosttyTerminal
         catch (Exception) { Effects.RecordFault(); }
     }
 
+    internal long ProgressReportVersion { get; private set; }
+
     private unsafe void OnProgress(IntPtr terminal, IntPtr userdata, EffectsNative.ProgressReport* report)
     {
+        ProgressReportVersion++;
         try { Effects.Progress((TerminalProgressState)report->State, report->Percent); }
         catch (Exception) { Effects.RecordFault(); }
     }

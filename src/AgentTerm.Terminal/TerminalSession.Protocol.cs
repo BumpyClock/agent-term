@@ -77,11 +77,18 @@ public sealed partial class TerminalSession
     {
         switch (item)
         {
-            case TerminalProgramStatusReport report: _programStatus.Apply(report); break;
-            case TerminalSemanticPrompt { StartsNewPrompt: true }: _programStatus.EndCommand(); break;
+            case TerminalProgramStatusReport report:
+                _programStatus.Apply(report);
+                _progress.ClearEvidence();
+                break;
+            case TerminalSemanticPrompt prompt:
+                if (prompt.StartsNewPrompt) _programStatus.EndCommand();
+                _progress.Prompt(prompt, _terminal);
+                break;
             case TerminalTitleChanged title: _title = title.Title; break;
             case TerminalReset:
                 _programStatus.Reset();
+                _progress.Reset();
                 ClearTitle();
                 break;
         }

@@ -17,6 +17,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     private FileStream? _commandMailbox;
     private readonly ShellPromptProtocol _prompt;
     private readonly ProgramStatusProtocol _programStatus = new();
+    private readonly ProgressDetector _progress = new();
     private sealed class OwnedCommand
     {
         public readonly string Id = "a:" + Guid.NewGuid().ToString("N")[..8];
@@ -43,6 +44,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         _prompt.Marker += ReanchorMarker;
         _prompt.Marker += MailboxMarker;
         _prompt.PromptStarted += _programStatus.EndCommand;
+        _prompt.PromptStarted += _progress.Reset;
         _prompt.PromptStarted += ClearTitle;
         _prompt.Marker += message => _owned?.Capture.Marker(message);
         _columns = columns;
@@ -65,6 +67,18 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     /// <summary>Raised on a background thread when output or search highlights are ready. Handlers must return promptly.</summary>
     public event Action? OutputAvailable;
 
+    public TerminalActivity ReadActivity(bool infer)
+    {
+        using (_gate.Enter())
+        {
+            var reports = _programStatus.ReadStatuses();
+            var executing = _prompt.State == ShellPromptState.Executing || _mailboxPending is not null;
+            var sample = infer && _disposeTask is null && !_connection.Completion.IsCompleted &&
+                _prompt.State != ShellPromptState.Ready && !reports.Any(report => report.IsActive && report.State != ProgramState.Idle);
+            return new(reports, _title, sample ? _progress.Read(_terminal, DateTimeOffset.UtcNow, executing) : null, executing);
+        }
+    }
+
     /// <summary>Remaining synchronized-output hold delay after ReadFrame, or null when no recapture is required.</summary>
     public TimeSpan? PendingFrameRefreshDelay { get { using (_gate.Enter()) return _disposeTask is null ? _terminal.PendingFrameRefreshDelay : null; } }
 
@@ -85,7 +99,11 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         try { return await _connection.Completion.ConfigureAwait(false); }
         finally
         {
-            using (_gate.Enter()) _programStatus.EndCommand();
+            using (_gate.Enter())
+            {
+                _programStatus.EndCommand();
+                _progress.Reset();
+            }
             EndEffects();
         }
     }
@@ -483,7 +501,12 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
             var length = Math.Min(bytes.Length, OutputParseSliceBytes);
             using (_gate.Enter())
             {
+                var redraw = Effects.Options is { TaskbarPreview: true, Progress: true } && _prompt.State != ShellPromptState.Ready
+                    ? _progress.FindRedraw(bytes.Span[..length]) : null;
+                length = redraw ?? length;
                 _stream.Write(bytes.Span[..length]);
+                if (redraw.HasValue && _prompt.State != ShellPromptState.Ready)
+                    _progress.Sample(_terminal, DateTimeOffset.UtcNow, _prompt.State == ShellPromptState.Executing);
                 foreach (var reply in _terminal.TakeResponses())
                 {
                     if (_disposeTask is null) _connection.SendReply(reply);

@@ -135,7 +135,7 @@ internal static class PreferencesChecks
         {
             var preferences = new TerminalPreferences(path);
             var initialProfiles = new Dictionary<string, ProfileAppearanceOverride> { ["pwsh"] = new(FontSize: 12) };
-            var initialEffects = new TerminalEffectOptions { Progress = false, Bell = BellStyle.Audible };
+            var initialEffects = new TerminalEffectOptions { Progress = false, Bell = BellStyle.Audible, TaskbarPreview = false, TaskbarPreviewDetails = false };
             preferences.Update("cmd", 15, false, "Consolas", initialProfiles, 0.5, TabPosition.Left, TerminalColorScheme.Light,
                 "paper-light", "midnight-dark", TerminalStartPosition.Top, initialEffects);
             Check(preferences.Effects == initialEffects && new TerminalPreferences(path).Effects == initialEffects,

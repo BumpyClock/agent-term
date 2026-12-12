@@ -64,6 +64,8 @@ public sealed record TerminalEffectOptions
     public NotificationStyle Notifications { get; init; } = NotificationStyle.InAppAndSystem;
     /// <summary>Show progress reported with OSC 9;4 on the pane and the taskbar button.</summary>
     public bool Progress { get; init; } = true;
+    public bool TaskbarPreview { get; init; } = true;
+    public bool TaskbarPreviewDetails { get; init; } = true;
     /// <summary>Let a program resize the window with CSI 8 ; rows ; columns t. Off by default because it is a nuisance.</summary>
     public bool AllowWindowResize { get; init; }
 

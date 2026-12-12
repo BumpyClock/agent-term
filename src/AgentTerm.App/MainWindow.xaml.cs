@@ -26,12 +26,22 @@ public sealed partial class MainWindow : Window
     private int _profileItems;
     private TerminalTab? _visibleTab;
     private SettingsWindow? _settingsWindow;
+    private readonly TaskbarPreview _preview;
     private bool _closing;
     private bool _allowClose;
 
     public MainWindow()
     {
         InitializeComponent();
+        _preview = new TaskbarPreview(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue, CollectPreviewRows);
+        Tabs.TabItemsChanged += (_, _) => _preview.ScheduleRefresh();
+        TerminalPreferences.Current.Changed += ConfigurePreview;
+        Closed += (_, _) =>
+        {
+            TerminalPreferences.Current.Changed -= ConfigurePreview;
+            _preview.Dispose();
+        };
+        ConfigurePreview();
         ExtendsContentIntoTitleBar = true;
         WindowRoot.Loaded += (_, _) =>
         {
@@ -41,7 +51,11 @@ public sealed partial class MainWindow : Window
             _ = DwmSetWindowAttribute(WinRT.Interop.WindowNative.GetWindowHandle(this), 17,
                 in hostBackdropEnabled, sizeof(int));
         };
-        WindowRoot.ActualThemeChanged += (_, _) => ApplyCaptionTheme();
+        WindowRoot.ActualThemeChanged += (_, _) =>
+        {
+            ApplyCaptionTheme();
+            ConfigurePreview();
+        };
         AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
         AppWindow.Resize(new SizeInt32(1040, 760));
         SystemBackdrop = new MicaBackdrop();
@@ -81,6 +95,17 @@ public sealed partial class MainWindow : Window
         _ = AddDefaultTabAsync();
         AppWindow.Closing += Window_Closing;
         Closed += (_, _) => _settingsWindow?.Close();
+    }
+
+    private void ConfigurePreview() =>
+        _preview.Configure(WindowRoot.ActualTheme == ElementTheme.Dark, TerminalPreferences.Current.Effects.TaskbarPreviewDetails);
+
+    private void CollectPreviewRows(List<PreviewRow> rows, DateTimeOffset now)
+    {
+        if (_closing || !TerminalPreferences.Current.Effects.TaskbarPreview) return;
+        for (var i = 0; i < Tabs.TabItems.Count; i++)
+            if (Tabs.TabItems[i] is TabViewItem { Content: TerminalTab tab })
+                tab.AppendPreviewRows(i + 1, rows, now);
     }
 
     private void ApplyCaptionTheme()
@@ -201,6 +226,7 @@ public sealed partial class MainWindow : Window
     {
         if (_closing) return;
         var tab = new TerminalTab(profile, (Style)WindowRoot.Resources["PaneSplitterStyle"]);
+        tab.PreviewChanged += _preview.ScheduleRefresh;
         var item = new TabViewItem
         {
             Header = tab.Title,
@@ -295,6 +321,8 @@ public sealed partial class MainWindow : Window
         if (_closing || !item.IsClosable || item.Content is not TerminalTab tab) return;
 
         item.IsClosable = false;
+        tab.PreviewChanged -= _preview.ScheduleRefresh;
+        _preview.ScheduleRefresh();
         item.IsEnabled = false;
         var focusAfterDisable = keyboard ? FocusManager.GetFocusedElement(WindowRoot.XamlRoot) : null;
         await tab.DisposeAsync();
@@ -431,6 +459,7 @@ public sealed partial class MainWindow : Window
         args.Cancel = true;
         if (_closing) return;
         _closing = true;
+        _preview.Dispose();
         _settingsWindow?.Close();
         try
         {

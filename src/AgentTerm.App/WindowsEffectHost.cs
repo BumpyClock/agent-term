@@ -21,7 +21,7 @@ internal sealed class WindowsEffectHost : IEffectHost
     private static readonly TimeSpan NotificationLifetime = TimeSpan.FromMinutes(10);
 
     private readonly DispatcherQueue _dispatcher = DispatcherQueue.GetForCurrentThread();
-    private ITaskbarList3? _taskbar;
+    private ITaskbarList4? _taskbar;
     private bool _taskbarFailed;
     private bool _registered;
     private bool _registrationFailed;
@@ -41,22 +41,26 @@ internal sealed class WindowsEffectHost : IEffectHost
         FlashWindowEx(ref info);
     }
 
-    public void SetTaskbarProgress(nint window, TaskbarProgress progress)
+    internal static ITaskbarList4? CreateTaskbar()
     {
-        if (window == 0 || _taskbarFailed) return;
         try
         {
-            if (_taskbar is null)
-            {
-                _taskbar = (ITaskbarList3)Activator.CreateInstance(Type.GetTypeFromCLSID(TaskbarListClass, true)!)!;
-                _taskbar.HrInit();
-            }
+            var taskbar = (ITaskbarList4)Activator.CreateInstance(Type.GetTypeFromCLSID(TaskbarListClass, true)!)!;
+            return taskbar.HrInit() >= 0 ? taskbar : null;
         }
         catch (Exception exception) when (exception is COMException or InvalidCastException or PlatformNotSupportedException or TypeLoadException)
         {
-            // Without a taskbar (for example an elevated shell), the pane and tab still show progress.
+            return null;
+        }
+    }
+
+    public void SetTaskbarProgress(nint window, TaskbarProgress progress)
+    {
+        if (window == 0 || _taskbarFailed) return;
+        _taskbar ??= CreateTaskbar();
+        if (_taskbar is null)
+        {
             _taskbarFailed = true;
-            _taskbar = null;
             return;
         }
         var state = progress.Kind switch
@@ -183,8 +187,8 @@ internal sealed class WindowsEffectHost : IEffectHost
         public uint Timeout;
     }
 
-    [ComImport, Guid("ea1afb91-9e28-4b86-90e9-9e9f8a5eefaf"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    private interface ITaskbarList3
+    [ComImport, Guid("c43dc798-95d1-4bea-9030-bb99e2983a1a"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+    internal interface ITaskbarList4
     {
         // ITaskbarList
         [PreserveSig] int HrInit();
@@ -197,6 +201,17 @@ internal sealed class WindowsEffectHost : IEffectHost
         // ITaskbarList3
         void SetProgressValue(nint window, ulong completed, ulong total);
         void SetProgressState(nint window, uint flags);
+        [PreserveSig] int RegisterTab(nint tab, nint owner);
+        [PreserveSig] int UnregisterTab(nint tab);
+        [PreserveSig] int SetTabOrder(nint tab, nint before);
+        [PreserveSig] int SetTabActive(nint tab, nint owner, uint reserved);
+        void ThumbBarAddButtons(nint window, uint count, nint buttons);
+        void ThumbBarUpdateButtons(nint window, uint count, nint buttons);
+        void ThumbBarSetImageList(nint window, nint images);
+        void SetOverlayIcon(nint window, nint icon, nint description);
+        void SetThumbnailTooltip(nint window, nint tooltip);
+        void SetThumbnailClip(nint window, nint clip);
+        [PreserveSig] int SetTabProperties(nint tab, uint flags);
     }
 
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool MessageBeep(uint type);

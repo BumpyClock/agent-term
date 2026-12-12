@@ -20,6 +20,17 @@ internal static class EffectsSettingsChecks
         panel.Changed += () => changes++;
         choices.SelectedItem = choices.Items.OfType<ComboBoxItem>().Single(item => item.Tag is int bytes && bytes == 64 * 1024);
         if (panel.Options.ClipboardMaxBytes != 64 * 1024 || changes != 1) throw new Exception("Selecting a preset must replace the custom budget and report the edit.");
+        var toggles = panel.Children.OfType<Border>().Select(row => (Grid)row.Child)
+            .SelectMany(row => row.Children.OfType<ToggleSwitch>()).ToDictionary(AutomationProperties.GetName);
+        var preview = toggles["Taskbar activity preview"];
+        var details = toggles["Show task details"];
+        if (!preview.IsOn || !details.IsOn) throw new Exception("Activity and task details should default on.");
+        details.IsOn = false;
+        preview.IsOn = false;
+        if (details.IsEnabled || panel.Options.TaskbarPreview || panel.Options.TaskbarPreviewDetails)
+            throw new Exception("Turning previews off must disable the details control and retain its value.");
+        preview.IsOn = true;
+        if (!details.IsEnabled || details.IsOn) throw new Exception("Re-enabling previews must preserve hidden details.");
         Console.WriteLine("Effects settings checks passed. Exact custom budget and preset selection.");
     }
 }

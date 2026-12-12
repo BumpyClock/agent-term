@@ -1,6 +1,7 @@
 using System.Text;
 using AgentTerm.Terminal;
 
+if (args.Contains("--taskbar-only")) { ProgressDetectorChecks.Run(); PreviewRowChecks.Run(); return; }
 if (args.Contains("--search-frame-only")) { SearchFrameChecks.Run(); return; }
 if (args.Contains("--image-capture-only")) { PngDecoderChecks.Run(); KittyImageChecks.Run(); return; }
 SmoothScrollChecks.Run();
@@ -164,6 +165,8 @@ PngDecoderChecks.Run();
 KittyImageChecks.Run();
 ProgramStatusChecks.Run();
 ProgramStatusPresentationChecks.Run();
+ProgressDetectorChecks.Run();
+PreviewRowChecks.Run();
 ThemeChecks.Run();
 EffectsChecks.Run();
 EffectsHostChecks.Run();

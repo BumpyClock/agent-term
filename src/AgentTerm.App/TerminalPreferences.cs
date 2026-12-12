@@ -148,6 +148,8 @@ public sealed class TerminalPreferences
             Bell = ReadValue(values["Bell"], defaults.Bell),
             Notifications = ReadValue(values["Notifications"], defaults.Notifications),
             Progress = ReadFlag(values["Progress"], defaults.Progress),
+            TaskbarPreview = ReadFlag(values["TaskbarPreview"], defaults.TaskbarPreview),
+            TaskbarPreviewDetails = ReadFlag(values["TaskbarPreviewDetails"], defaults.TaskbarPreviewDetails),
             AllowWindowResize = ReadFlag(values["AllowWindowResize"], defaults.AllowWindowResize),
         }.Normalize();
     }

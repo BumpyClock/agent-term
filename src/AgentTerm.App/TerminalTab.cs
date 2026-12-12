@@ -60,6 +60,21 @@ internal sealed class TerminalTab : UserControl, IAsyncDisposable
         };
     }
 
+    internal event Action? PreviewChanged;
+
+    internal void AppendPreviewRows(int tabNumber, List<PreviewRow> rows, DateTimeOffset now)
+    {
+        if (IsClosing) return;
+        var number = 0;
+        foreach (var pane in _panes)
+        {
+            if (ReferenceEquals(pane, _retiring)) continue;
+            if (pane.Page.ReadPreview(tabNumber, ++number, now) is { } row) rows.Add(row);
+        }
+    }
+
+    private void OnPreviewChanged() => PreviewChanged?.Invoke();
+
     internal bool TryReadProgramStatusChange(out IReadOnlyList<PaneProgramStatus> statuses)
     {
         var changed = _readTitleVersion != _titleVersion;
@@ -234,6 +249,8 @@ internal sealed class TerminalTab : UserControl, IAsyncDisposable
     {
         _motion.FinishAll();
         _retiring = old;
+        old.Page.PreviewChanged -= OnPreviewChanged;
+        OnPreviewChanged();
         old.Page.SetActive(false);
         old.View.SetActive(false);
         old.View.IsHitTestVisible = false;
@@ -418,6 +435,7 @@ internal sealed class TerminalTab : UserControl, IAsyncDisposable
             if (ActivatePane(pane)) await CloseActivePaneAsync();
         };
         _panes.Add(pane);
+        page.PreviewChanged += OnPreviewChanged;
         return pane;
     }
 
@@ -456,6 +474,7 @@ internal sealed class TerminalTab : UserControl, IAsyncDisposable
 
     private async Task DisposeCoreAsync()
     {
+        foreach (var pane in _panes) pane.Page.PreviewChanged -= OnPreviewChanged;
         SetVisible(false);
         try { await _paneClose; }
         finally
