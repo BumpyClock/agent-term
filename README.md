@@ -2,7 +2,7 @@
 
 Program titles omit directional controls and shell executable paths before applying the display length limit. Unicode grapheme joiners remain intact. Program status marks follow high contrast changes even without new reports. Nested task reports without visible parents retain their full IDs so equal task names remain distinguishable.
 
-A Windows terminal built with WinUI 3 on Windows App SDK 2.6.5, .NET 10, Win2D, Windows ConPTY, and libghostty-vt 1.0.0.
+A Windows terminal built with WinUI 3 on Windows App SDK 2.6.5, .NET 11, Win2D, Windows ConPTY, and libghostty-vt 1.0.0.
 
 Each tab or pane owns an independent shell, terminal state, and scrollback. The profile menu discovers installed PowerShell versions, Command Prompt, and individual WSL distributions. PowerShell loads your normal shell profile. Closing a pane releases its shell; switching tabs preserves it. Stopped and exited sessions keep their history available until restarted or closed.
 
@@ -124,7 +124,7 @@ The avatar button sits at the right end of the title bar, beside the caption but
 
 ## Build and run
 
-Use Windows 10 version 2004 or newer, the .NET 10 SDK, and PowerShell. The first build needs internet access to restore the Windows SDK and XAML tools through NuGet and download the native dependencies.
+Use Windows 10 version 2004 or newer, the .NET 11 SDK, and PowerShell. On x64, .NET 11 requires an x86-64-v2 CPU (SSE4.2 and POPCNT). The first build needs internet access to restore the Windows SDK and XAML tools through NuGet and download the native dependencies.
 
 On Windows x64, run the full checks and start the app in x64 PowerShell.
 
@@ -184,7 +184,7 @@ The app is unpackaged and self-contained. Windows App SDK 2.6.5 is pinned. Packa
 
 Pull requests run the shared pre-commit checks and GitHub Actions workflow lint on `boat-small`, without restoring .NET dependencies or compiling the app or native code. Formatting hooks leave third-party license and notice files unchanged. Pushes to `release` or `release/**` run lint first, then the full Linux and Windows builds and smoke tests. Pushes to other branches and tags do not start CI. New commits cancel older runs for the same pull request or release branch. Jobs have time limits, read-only repository permissions, and pinned action versions.
 
-`scripts/check.ps1` validates Windows x64. `bash scripts/check-linux.sh` validates the portable wrapper on Linux x64 with .NET 10, Python 3, curl, tar, and xz. Release builds use Boat for portable native checks and `windows-latest` for Windows builds and integration. Hosted CI requires the Boat GitHub App. Local Boat runs are separate validation.
+`scripts/check.ps1` validates Windows x64. `bash scripts/check-linux.sh` validates the portable wrapper on Linux x64 with .NET 11, Python 3, curl, tar, and xz. Release builds use Boat for portable native checks and `windows-latest` for Windows builds and integration. Hosted CI requires the Boat GitHub App. Local Boat runs are separate validation.
 
 To check the taskbar dashboard, run `AgentTerm.Terminal.Smoke` with
 `--taskbar-only` for detector and row selection checks. On Windows, build

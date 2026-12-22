@@ -8,7 +8,7 @@ Run every command below from the repository root in PowerShell 7. Use a fresh ou
 
 ## Build.
 
-Use Windows with the .NET 10 SDK, Python 3, and PowerShell 7. Build the pinned native dependency once with `pwsh -NoProfile -File scripts/build-native.ps1`. The comparison script requires its `artifacts/native/win-x64/bin/ghostty-vt.dll` output.
+Use Windows with the .NET 11 SDK, Python 3, and PowerShell 7. Build the pinned native dependency once with `pwsh -NoProfile -File scripts/build-native.ps1`. The comparison script requires its `artifacts/native/win-x64/bin/ghostty-vt.dll` output.
 
 The build script exports the baseline revision's terminal library and renderer with `git archive` into the output directory and builds both fixtures. It never changes the Git index or working tree.
 
