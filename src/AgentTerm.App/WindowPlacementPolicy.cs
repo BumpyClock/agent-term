@@ -19,7 +19,10 @@ internal readonly record struct PixelRect(int X, int Y, int Width, int Height)
 /// <param name="Scale">Physical pixels per DIP.</param>
 internal readonly record struct Display(PixelRect WorkArea, double Scale);
 
-/// <summary>Decides where a saved window opens on the screens that exist now.</summary>
+/// <summary>
+/// Decides where a saved window opens on the screens that exist now. It keeps its saved bounds while it can be dragged from
+/// there. A window that has to move ends up wholly inside one work area.
+/// </summary>
 internal static class WindowPlacementPolicy
 {
     private const int CascadeStep = 30;
@@ -54,12 +57,14 @@ internal static class WindowPlacementPolicy
         });
     }
 
-    /// <summary>Whether at least half of the draggable gap, each way, is on one screen.</summary>
+    /// <summary>
+    /// Whether at least half of the draggable gap, each way, is on one screen. A window too narrow to hold the gap never passes.
+    /// </summary>
     private static bool CanDrag(PixelRect bounds, double scale, IReadOnlyList<Display> displays)
     {
         var gap = new PixelRect(bounds.Right - (int)((ButtonsWidth + DragWidth) * scale), bounds.Y,
             (int)(DragWidth * scale), (int)(DragHeight * scale));
-        return displays.Any(display =>
+        return gap.X >= bounds.X && displays.Any(display =>
         {
             var visible = gap.Intersect(display.WorkArea);
             return visible.Width >= gap.Width / 2 && visible.Height >= gap.Height / 2;
@@ -80,13 +85,10 @@ internal static class WindowPlacementPolicy
         // One try per window is enough to pass them all. A window that fills the screen has nowhere to go and stays put.
         for (var i = 0; i < occupied.Count && occupied.Any(other => other.X == bounds.X && other.Y == bounds.Y); i++)
         {
-            var x = bounds.X + step;
-            var y = bounds.Y + step;
-            bounds = bounds with
-            {
-                X = x + bounds.Width <= area.Right ? x : area.X,
-                Y = y + bounds.Height <= area.Bottom ? y : area.Y
-            };
+            var next = bounds with { X = bounds.X + step, Y = bounds.Y + step };
+            var inside = FitInside(next, area);
+            // Past the right or bottom edge, start over from the opposite one.
+            bounds = inside with { X = next.X > inside.X ? area.X : inside.X, Y = next.Y > inside.Y ? area.Y : inside.Y };
         }
         return bounds;
     }

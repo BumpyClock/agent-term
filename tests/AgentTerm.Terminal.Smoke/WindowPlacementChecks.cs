@@ -37,6 +37,9 @@ internal static class WindowPlacementChecks
         Expect(Saved with { X = -850 }, [Laptop], [], new(0, 80, 1000, 700), "Showing only the title bar buttons is not enough to drag.");
         Expect(Saved with { Y = -300 }, [Laptop], [], new(100, 0, 1000, 700), "A window with its title bar above the screen should come back.");
         Expect(Saved with { X = 9000 }, [Laptop, Right], [], new(1920 + 3840 - 2000, 80, 2000, 1400), "The closest screen should win.");
+        Expect(Saved with { X = 1940, Width = 200 }, [Laptop], [], new(1720, 80, 200, 700),
+            "A window too narrow for the drag gap should come back when it is off screen.");
+        Expect(Saved with { X = 1000, Width = 200 }, [Laptop], [], new(1000, 80, 200, 700), "A narrow window on screen should stay put.");
     }
 
     private static void CheckCascade()
@@ -53,6 +56,10 @@ internal static class WindowPlacementChecks
             "A full-height window should step sideways only.");
         Expect(Saved with { X = 0, Y = 0, Width = 1920, Height = 1040 }, [Laptop], [new(0, 0, 1920, 1040)], new(0, 0, 1920, 1040),
             "A window that fills the screen has nowhere to step.");
+        Expect(Saved with { X = -850, Width = 3000 }, [Laptop], [new(-850, 80, 3000, 700)], new(0, 110, 1920, 700),
+            "A window wider than the screen should stay draggable after a step.");
+        Expect(Saved with { X = -2700, Width = 3000 }, [Laptop], [new(-2700, 80, 3000, 700)], new(0, 110, 1920, 700),
+            "Shrinking a stepped window should not leave it off the left edge.");
     }
 
     private static void CheckStore()
