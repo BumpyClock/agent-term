@@ -40,6 +40,8 @@ internal static partial class StartupChecks
             {
                 var position = Environment.GetCommandLineArgs().ElementAtOrDefault(2) == "Top" ? TabPosition.Top : TabPosition.Left;
                 var settings = Field<object>(TerminalPreferences.Current, "_settings");
+                if (Environment.GetCommandLineArgs().Contains("--taskbar-preview"))
+                    settings.GetType().GetProperty("Effects")!.SetValue(settings, TerminalEffectOptions.Default);
                 settings.GetType().GetProperty("TabPosition")!.SetValue(settings, position.ToString());
                 settings.GetType().GetProperty("DefaultProfileId")!.SetValue(settings, ShellProfile.DiscoverBuiltIn().First().Id);
                 window = new MainWindow();
@@ -76,6 +78,14 @@ internal static partial class StartupChecks
                 var profile = new ShellProfile("startup-smoke", "Command Prompt",
                     Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe"), "/D /Q", Environment.CurrentDirectory);
                 var addTab = typeof(MainWindow).GetMethod("AddTab", BindingFlags.Instance | BindingFlags.NonPublic)!;
+                if (Environment.GetCommandLineArgs().Contains("--taskbar-preview"))
+                {
+                    addTab.Invoke(window, [profile]);
+                    var tab = (TerminalTab)((TabViewItem)tabs.SelectedItem).Content;
+                    await AssertOutputAsync(tab, report, "preview fixture");
+                    await AssertTaskbarAsync(window, tabs, initialPage, tab.ActivePage, report);
+                    return;
+                }
                 if (Environment.GetCommandLineArgs().Contains("--libghostty"))
                 {
                     Directory.CreateDirectory(Path.GetDirectoryName(Report)!);
@@ -188,6 +198,77 @@ internal static partial class StartupChecks
                 Exit();
             }
         }
+    }
+
+    [DllImport("user32.dll", EntryPoint = "SendMessageW")]
+    private static extern nint SendPreviewMessage(nint window, uint message, nuint wParam, nint lParam);
+
+    private static async Task AssertTaskbarAsync(MainWindow window, TabView tabs, MainPage hidden, MainPage selected, List<string> report)
+    {
+        var preview = Field<TaskbarPreview>(window, "_preview");
+        var hwnd = WinRT.Interop.WindowNative.GetWindowHandle(window);
+        var presenter = (Microsoft.UI.Windowing.OverlappedPresenter)window.AppWindow.Presenter;
+        var surface = (TerminalSurface)hidden.FindName("Terminal");
+        List<PreviewRow> Rows() => Field<List<PreviewRow>>(preview, "_rows");
+        bool Active() => Field<bool>(preview, "_active");
+        void Write(MainPage page, string value) => typeof(TerminalSession).GetMethod("ProcessOutput", BindingFlags.NonPublic | BindingFlags.Instance)!
+            .Invoke(Field<TerminalSession>(page, "_session"), [new ReadOnlyMemory<byte>(Encoding.UTF8.GetBytes(value))]);
+        void Emit(MainPage page, string value) => Write(page, "\u001b]" + value + "\a");
+
+        presenter.Minimize();
+        await WaitAsync(() => IsIconic(hwnd), "minimized preview window");
+        Write(selected, "\e]133;C\a\r\nPrivate line\r\n");
+        Write(selected, "\r\e[2KFetching 10%\r\e[2KFetching 20%\r\e[2KFetching 40%");
+        await WaitAsync(() => Rows() is [{ Detail: "Fetching 40%", Percent: 40 }], "only matching output on a minimized pane");
+        Write(selected, "\e]133;D;0\a");
+        await WaitAsync(() => !Active() && Rows().Count == 0, "command end without implied success");
+        report.Add("PASS inferred progress, line isolation and prompt cleanup while minimized.");
+        Emit(selected, "9;4;1;63");
+        Emit(hidden, "7501;app=codex:state=working:progress=40");
+        Emit(hidden, "7501;app=codex:state=blocked:kind=permission:msg=UnVuIHRoZSB0ZXN0IHN1aXRlPw");
+        await WaitAsync(() => Active() && Rows() is [{ Tab: 1, Status: "Approval needed", Detail: "Run the test suite?" }, { Tab: 2, Percent: 63 }],
+            "urgent hidden tab followed by progress while minimized");
+        if (surface.HasRenderResources) throw new Exception("Preview woke the hidden terminal renderer.");
+        var rows = Rows();
+        foreach (var width in new[] { 200, 340 })
+        {
+            var height = width * 5 / 8;
+            var pixels = TaskbarPreviewRenderer.Draw(rows, width, height, true, false);
+            var single = TaskbarPreviewRenderer.Draw([rows[0]], width, height, true, true);
+            if (single.Length != pixels.Length)
+                throw new Exception("Explorer reuses the first thumbnail dimensions when the number of active panes changes.");
+            if (pixels[3] != 0 || !pixels.Where((_, i) => i % 4 == 3).Any(alpha => alpha > 0))
+                throw new Exception("The preview must draw visible content over the transparent Windows thumbnail.");
+            var renamed = rows.Select(row => row with { Name = "Private", Detail = "Secret" }).ToArray();
+            if (pixels.Length != width * height * 4 || !pixels.SequenceEqual(TaskbarPreviewRenderer.Draw(renamed, width, height, true, false)) ||
+                pixels.SequenceEqual(TaskbarPreviewRenderer.Draw(renamed, width, height, true, true)))
+                throw new Exception("Taskbar details setting did not control visible pixels.");
+            SendPreviewMessage(Field<nint>(preview, "_proxy"), 0x0323, 0, (width << 16) | height);
+            if (!Active() || Field<bool>(preview, "_thumbnailPending")) throw new Exception("Windows rejected the custom taskbar bitmap.");
+        }
+        report.Add("PASS native thumbnail, privacy, background updates, priority and hidden rendering.");
+        void EnablePreview(bool enabled)
+        {
+            var preferences = TerminalPreferences.Current;
+            var settings = Field<object>(preferences, "_settings");
+            settings.GetType().GetProperty("Effects")!.SetValue(settings, preferences.Effects with { TaskbarPreview = enabled });
+            Field<Action>(preferences, "Changed")();
+        }
+        EnablePreview(false);
+        await WaitAsync(() => !Active() && Rows().Count == 0, "disable preview during active work");
+        EnablePreview(true);
+        await WaitAsync(() => Active() && Rows() is [{ State: PreviewState.Blocked }, { Percent: 63 }], "restore both background reports");
+        report.Add("PASS switching the preview off and on during active work.");
+        Emit(selected, "9;4;0");
+        Emit(hidden, "7501;app=codex:state=done");
+        await WaitAsync(() => Rows() is [{ State: PreviewState.Done }], "one confirmed result");
+        SendPreviewMessage(Field<nint>(preview, "_proxy"), 6, 1, 0);
+        await WaitAsync(() => !IsIconic(hwnd), "restored preview window");
+        if (((TerminalTab)((TabViewItem)tabs.SelectedItem).Content).ActivePage != selected)
+            throw new Exception("Preview changed the selected pane.");
+        presenter.Minimize();
+        await WaitAsync(() => !Active() && Rows().Count == 0, "expiry without further output");
+        report.Add("PASS completion expiry, normal thumbnail fallback and selection preserved.");
     }
 
     private static async Task AssertTabTitleAsync(MainWindow window, TabView tabs, List<string> report)

@@ -92,8 +92,10 @@ public sealed partial class MainPage
     {
         var options = TerminalPreferences.Current.Effects;
         _session?.ConfigureEffects(options);
+        SetPreviewEnabled(options.TaskbarPreview);
         // Turning progress off removes what is showing. PaneEffects reads the other options on each request.
         if (!options.Progress) _effects?.Apply([new ProgressEffect(TerminalProgressState.Remove, 0)]);
+        RequestPreviewRead();
     }
 
     private void DisposeEffects()
@@ -170,6 +172,7 @@ public sealed partial class MainPage
 
     private void ShowEffectProgress(TerminalProgressState state, int percent)
     {
+        PreviewProgressChanged();
         if (_progressBar is null) return;
         if (state == TerminalProgressState.Remove)
         {

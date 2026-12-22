@@ -1,4 +1,4 @@
-# Agent Term
+# <picture><source media="(prefers-color-scheme: dark)" srcset="docs/AgentTerm.Dark.png"><img src="docs/AgentTerm.png" width="36" height="36" alt=""></picture> Agent Term
 
 Program titles omit directional controls and shell executable paths before applying the display length limit. Unicode grapheme joiners remain intact. Program status marks follow high contrast changes even without new reports. Nested task reports without visible parents retain their full IDs so equal task names remain distinguishable.
 
@@ -81,7 +81,7 @@ This is a base terminal experience, not complete Windows Terminal compatibility.
 
 Choose **Settings > Tabs > Tab position > Left**, then **Save**, to show tabs in a sidebar. Open tabs, their shells, split panes, and the selected tab stay as they are. The change applies to the open window immediately and persists for future launches. Choose **Top** to return to the original tab strip. Settings without a saved position, or with an unknown value, keep tabs on top.
 
-Both tab layouts show the app icon and **AgentTerm** at the top left of the title bar, rather than repeating the selected shell name. With left tabs, the new-tab button and profile dropdown sit above the first sidebar tab. Settings has its own gear immediately left of the GitHub avatar, outside the profile dropdown.
+Both tab layouts show the app icon and **AgentTerm** at the top left of the title bar, rather than repeating the selected shell name. The title bar, taskbar, and Settings window icons switch between the light and dark icon with the app theme; the executable icon in Explorer stays light. With left tabs, the new-tab button and profile dropdown sit above the first sidebar tab. Settings has its own gear immediately left of the GitHub avatar, outside the profile dropdown.
 
 The sidebar uses the top strip's pill shape and native theme resources for selection, hover, and pressed colors. The selected tab is bold and carries the accent selection indicator used by Windows navigation lists. Standard themes also fill and outline it. In high contrast the indicator uses the system highlight color, and the row outline is reserved for keyboard focus. Long titles end with an ellipsis; hovering a shortened title shows it in full. The title bar keeps the app branding, window drag area, Settings gear, GitHub avatar, and caption buttons. The new-tab button above the list lines up with the sidebar icons. When the window is narrower than 680 DIPs, the sidebar collapses to shell icons. Each icon's tooltip shows the tab title and names the right-click and Shift+F10 tab actions and Ctrl+F4 close shortcut, while the title bar keeps the app name. Many tabs scroll inside the sidebar between the pane card's top and bottom edges. The sidebar scrolls to the selected tab when the selection changes, when Ctrl+Shift+E focuses it, and when Left is applied. Title changes, closing other tabs, and reordering leave the scroll position alone. UI Automation reports the sidebar as a tab control with tab items, the same roles as the top strip.
 
@@ -157,6 +157,7 @@ The app is unpackaged and self-contained. Windows App SDK 2.6.5 is pinned. Packa
 - `src/AgentTerm.App/MainWindow` owns the tab strip, profile menu, window backdrop, settings window lifetime, and window shutdown. `MainWindow.TabSidebar.cs` applies the saved tab position and mirrors the TabView into the left sidebar. The TabView remains the only owner of tab order, selection, and terminal content. `SidebarTabItem.cs` renders one sidebar row, and `TabSidebarLayout.cs` holds the compact-width rule and the reorder that never detaches the selected tab.
 - `src/AgentTerm.App/SettingsWindow` owns settings navigation, draft edits, validation, and save/discard actions in a separate window.
 - `src/AgentTerm.App/TerminalTab.cs` owns nested pane layout, resizing, transitions, and active-pane focus.
+- `src/AgentTerm.Terminal/ProgressDetector.cs` samples parsed rows independently of frame capture. `MainPage.Preview.cs` coalesces updates and `PreviewRow.cs` selects one status per pane. `TaskbarPreview.cs` owns the Windows thumbnail and expiry timer. `TaskbarPreviewRenderer.cs` draws the requested bitmap.
 - `src/AgentTerm.App/TerminalPane` owns each card's material, directory/Git header, controls, and focus outline.
 - `src/AgentTerm.App/PaneStatus/` owns Git query execution, parsing, summaries, and one-query-per-pane scheduling. `ShellDirectory.cs` and `ShellIntegration.cs` in the terminal project own reported filesystem context and session-only Windows prompt integration.
 - `src/AgentTerm.App/MainPage` owns one terminal view, input, clipboard, search, and session presentation. A `TrailingThrottle` limits grid sizes sent to the session during window resizes, divider drags and pane layout changes to one per 25 ms, so ConPTY resizes and reflows do not delay program output. The last size always reaches the session. Font and zoom changes, session starts and tab switches send their size at once.
@@ -182,6 +183,14 @@ The app is unpackaged and self-contained. Windows App SDK 2.6.5 is pinned. Packa
 Pull requests run the shared pre-commit checks and GitHub Actions workflow lint on `boat-small`, without restoring .NET dependencies or compiling the app or native code. Formatting hooks leave third-party license and notice files unchanged. Pushes to `release` or `release/**` run lint first, then the full Linux and Windows builds and smoke tests. Pushes to other branches and tags do not start CI. New commits cancel older runs for the same pull request or release branch. Jobs have time limits, read-only repository permissions, and pinned action versions.
 
 `scripts/check.ps1` validates Windows x64. `bash scripts/check-linux.sh` validates the portable wrapper on Linux x64 with .NET 10, Python 3, curl, tar, and xz. Release builds use Boat for portable native checks and `windows-latest` for Windows builds and integration. Hosted CI requires the Boat GitHub App. Local Boat runs are separate validation.
+
+To check the taskbar dashboard, run `AgentTerm.Terminal.Smoke` with
+`--taskbar-only` for detector and row selection checks. On Windows, build
+the app with `-p:StartupSmoke=true` and run that executable with
+`artifacts/taskbar-preview/check.txt Top --taskbar-preview`. This exercises
+the native bitmap request, hidden tabs, progress detection, detail visibility
+and result expiry. Hover the icon, then the thumbnail, to check the dashboard
+and the selected window's full-size Peek separately.
 
 ### Local commit hooks
 
@@ -214,8 +223,6 @@ CI runs this same configuration over all tracked files. Local hook environments 
 - [Boat CI](https://docs.boat.dev/ci).
 
 Ghostty is MIT licensed. Keep its license and bundled dependency notices with redistributed native binaries. Generated Ghostty binaries are not committed.
-
-The application uses the unmodified Windows Terminal stable icon by Microsoft. Its CC BY-ND 4.0 license and source attribution ship in `Assets/WindowsTerminal.LICENSE.txt` and `Assets/WindowsTerminal.NOTICE.txt`.
 
 The acrylic tint and luminosity calculation is adapted from Microsoft's MIT-licensed WinUI source. Its attribution and license ship in `Assets/AcrylicRecipe.LICENSE.txt`.
 
@@ -252,6 +259,34 @@ Run deterministic behavior checks with `dotnet run --project tests/AgentTerm.Age
 Agent activity uses compact inline rows. Consecutive calls share a collapsed summary such as **Ran 2 commands**. An in-flight row names the latest operation: **Running** after reported execution, **Pending** before it, and **Awaiting approval for** while that call's approval waits. Click or keyboard-toggle the row to inspect commands. Expand **Output** separately to select and copy bounded output. Expansion survives streaming and pane switches. Failures and pending approvals remain visible outside collapsed groups. Counts come from typed tool categories, not guesses about shell syntax. The current adapter counts terminal commands only.
 
 A moving text highlight marks current activity. Windows animation preferences and high contrast disable it. Inactive panes and completed, interrupted, or waiting turns stop motion. **Working** is the fallback while no tool is active. **Thinking** requires a harness-provided summary. Copilot reasoning payloads are not exposed. Tool protocol envelopes and schemas are not displayed. Retention is bounded to 128 timeline entries, 256 calls, 64 calls per group, and 8,192 characters per message or output. Earlier activity is marked when trimmed. Scrolling older activity disables automatic following.
+
+## Taskbar activity preview
+
+Hover over Agent Term on the Windows taskbar to see work across the tabs in
+each window, including minimized windows. The preview shows up to two panes
+and counts any others. Requests for approval, answers or sign-in come first,
+followed by errors, paused work and running tasks. Clicking restores the current tab
+and pane. Windows controls the thumbnail size and refresh timing.
+
+The preview uses built-in agent activity, program status reports (OSC 7501)
+and progress reports (OSC 9;4). Confirmed results stay visible for about ten
+seconds. When all rows clear, Windows resumes its ordinary window preview.
+
+For programs without reports, the preview looks for a changing percentage,
+counter or progress bar across three samples, or a repeating spinner. It
+follows matching indicators across the six rows ending at the live cursor.
+It also samples before carriage-return redraws, even within one write.
+Sampling is bounded, so heavy output or cursor jumps can still hide updates.
+A command boundary clears detected progress.
+Without a command start marker, a minute without new evidence also clears it.
+Neither silence nor 100% implies success. Detection does not change tab icons.
+
+In **Settings > Program requests**, **Taskbar activity preview** switches the
+dashboard on or off. **Show task details** includes titles, questions, messages and the
+matching progress line. Both settings default on. Details may reveal prompts,
+paths or other sensitive text from background panes. Turning details off keeps
+tab and pane numbers, states and percentages. The normal Windows title and
+idle window preview are unchanged.
 
 ## Program status in tabs
 

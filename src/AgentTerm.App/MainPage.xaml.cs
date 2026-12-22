@@ -136,6 +136,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         InitializeComponent();
         _dispatcher = DispatcherQueue;
         InitializeEffects();
+        SetPreviewEnabled(TerminalPreferences.Current.Effects.TaskbarPreview);
         _agentBar.TaskRequested += () => OpenLatestTask();
         _agentBar.InteractRequested += AllowAgentInput;
         _agent.Changed += AgentChanged;
@@ -257,6 +258,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             _session = session;
             session.OutputAvailable += Session_OutputAvailable;
             AttachEffects(session);
+            RequestPreviewRead();
             session.SetCellPixelSize(_hostCellWidth, _hostCellHeight);
             _sentGrid = new(_columns, _rows, _hostCellWidth, _hostCellHeight);
             session.SetBottomAnchored(TerminalPreferences.Current.TerminalStartPosition == TerminalStartPosition.Bottom);
@@ -295,6 +297,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             if (_session != session || _state != SessionState.Running)
                 return;
 
+            RequestPreviewRead();
             SetState(SessionState.Stopping);
             CancelSelectionGesture();
             RefreshOutput(session);
@@ -354,6 +357,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
 
     private void Session_OutputAvailable()
     {
+        RequestPreviewRead();
         if (!_acceptOutputNotifications || Volatile.Read(ref _surfaceOpen) || Interlocked.Exchange(ref _outputRefreshQueued, 1) != 0) return;
         var queued = PerformanceCapture.Enabled ? Stopwatch.GetTimestamp() : 0;
         if (!_dispatcher.TryEnqueue(() =>
@@ -1497,6 +1501,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             return _release;
 
         session.OutputAvailable -= Session_OutputAvailable;
+        ResetSessionPreview();
         DetachEffects(session);
         _session = null;
         return _release = ReleaseCoreAsync(session, _startup);
@@ -1532,6 +1537,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
     private async Task DisposeCoreAsync()
     {
         SetState(SessionState.Disposed);
+        SetPreviewEnabled(false);
         await _agent.DisposeAsync();
         PaneStatus.Dispose();
         _selectionTimer.Stop();

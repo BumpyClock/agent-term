@@ -44,9 +44,9 @@ internal sealed partial class SettingsWindow : Window
             (Style)SettingsNavigation.Resources["SettingDescription"]);
         _programs.Changed += () => { if (!_updatingControls) UpdateActions(); };
         ProgramsHost.Children.Add(_programs);
-        SettingsNavigation.Loaded += (_, _) => ApplyCaptionTheme();
-        SettingsNavigation.ActualThemeChanged += (_, _) => ApplyCaptionTheme();
-        AppWindow.SetIcon(Path.Combine(AppContext.BaseDirectory, "Assets", "AppIcon.ico"));
+        SettingsNavigation.Loaded += (_, _) => ApplyWindowTheme();
+        SettingsNavigation.ActualThemeChanged += (_, _) => ApplyWindowTheme();
+        AppIcon.Apply(AppWindow, SettingsNavigation.ActualTheme);
         SetInitialBounds(owner);
         foreach (var profile in profiles)
         {
@@ -75,6 +75,12 @@ internal sealed partial class SettingsWindow : Window
         catch (Exception error) when (error is IOException or UnauthorizedAccessException or COMException)
         {
         }
+    }
+
+    private void ApplyWindowTheme()
+    {
+        ApplyCaptionTheme();
+        AppIcon.Apply(AppWindow, SettingsNavigation.ActualTheme);
     }
 
     private void ApplyCaptionTheme()

@@ -137,7 +137,11 @@ public sealed partial class MainPage
             _agentStatusUpdatedAt = DateTimeOffset.UtcNow;
             if (_viewActive) RefreshAgent(IsLoaded);
         }));
-    private void AgentChanged() => AgentUpdate.Request();
+    private void AgentChanged()
+    {
+        PreviewAgentChanged();
+        AgentUpdate.Request();
+    }
     private void AgentUpdate_Rendering(object? sender, object args)
     {
         CompositionTarget.Rendering -= AgentUpdate_Rendering;

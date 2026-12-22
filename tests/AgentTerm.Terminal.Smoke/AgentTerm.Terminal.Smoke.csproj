@@ -18,6 +18,7 @@
     <Compile Include="../../src/AgentTerm.App/WindowStateStore.cs" Link="WindowStateStore.cs" />
     <Compile Include="../../src/AgentTerm.App/WindowPlacementPolicy.cs" Link="WindowPlacementPolicy.cs" />
     <Compile Include="../../src/AgentTerm.App/ProgramStatusPresentation.cs" Link="ProgramStatusPresentation.cs" />
+    <Compile Include="../../src/AgentTerm.App/PreviewRow.cs" Link="PreviewRow.cs" />
     <Compile Include="../../src/AgentTerm.App/ProgramTitle.cs" Link="ProgramTitle.cs" />
     <Compile Include="../../src/AgentTerm.App/TabSidebarLayout.cs" Link="TabSidebarLayout.cs" />
     <Compile Include="../../src/AgentTerm.App/GitHub/*.cs" LinkBase="GitHub" />

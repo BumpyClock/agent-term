@@ -117,12 +117,14 @@ internal sealed record ProgramStatusPresentation(string Glyph, string Summary, s
         ProgramState.Done => 3, _ => 4
     };
 
+    internal static string StateLabel(ProgramStatus status) => status.State == ProgramState.Blocked ? status.Kind switch
+    {
+        "permission" => "Approval needed", "question" => "Answer needed", "auth" => "Sign-in needed", _ => "Blocked"
+    } : status.State.ToString();
+
     internal static string Label(ProgramStatus status)
     {
-        var label = status.State == ProgramState.Blocked ? status.Kind switch
-        {
-            "permission" => "Approval needed", "question" => "Answer needed", "auth" => "Sign-in needed", _ => "Blocked"
-        } : status.State.ToString();
+        var label = StateLabel(status);
         return status.Progress is { } progress ? $"{label} · {progress}%" : label;
     }
 

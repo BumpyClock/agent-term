@@ -81,20 +81,30 @@ public sealed partial class GhosttyTerminal
         return text[..^endFence.Length].Replace("\n", "\r\n", StringComparison.Ordinal);
     }
 
-    private string? RowsText(uint first, uint last)
+    internal (long FirstRow, string Text) ReadProgressRows(long minimumRow)
     {
-        if (Native.ghostty_terminal_grid_ref(_handle, ScreenPoint(0, first), out var start) != 0 ||
-            Native.ghostty_terminal_grid_ref(_handle, ScreenPoint((ushort)(_columns - 1), last), out var end) != 0) return null;
-        return System.Text.Encoding.UTF8.GetString(FormatPlain(new Native.Selection { Start = start, End = end }));
+        const int maxColumns = 512;
+        var top = ActiveTop;
+        var cursor = top + ReadActiveCursorRow();
+        var first = Math.Max(minimumRow, Math.Max(top, _columns > maxColumns ? cursor : cursor - 5));
+        if (first > cursor) return (first, "");
+        return (first, RowsText((uint)first, (uint)cursor, maxColumns, unwrap: false) ?? "");
     }
 
-    /// <summary>Plain text with soft wraps joined and trailing whitespace trimmed, the clipboard form.</summary>
-    private unsafe byte[] FormatPlain(Native.Selection selection)
+    private string? RowsText(uint first, uint last, int columnLimit = ushort.MaxValue, bool unwrap = true)
+    {
+        var columns = Math.Min(_columns, columnLimit);
+        if (Native.ghostty_terminal_grid_ref(_handle, ScreenPoint(0, first), out var start) != 0 ||
+            Native.ghostty_terminal_grid_ref(_handle, ScreenPoint((ushort)(columns - 1), last), out var end) != 0) return null;
+        return System.Text.Encoding.UTF8.GetString(FormatPlain(new Native.Selection { Start = start, End = end }, unwrap));
+    }
+
+    private unsafe byte[] FormatPlain(Native.Selection selection, bool unwrap = true)
     {
         ThrowIfFailed(Native.ghostty_formatter_terminal_new(IntPtr.Zero, out var ptr, _handle), "Could not create output formatter.");
         using var formatter = new FormatterHandle(ptr);
-        byte unwrap = 1;
-        ThrowIfFailed(ScrollNative.ghostty_formatter_set(formatter, 2, &unwrap), "Could not unwrap command output.");
+        byte unwrapRows = (byte)(unwrap ? 1 : 0);
+        ThrowIfFailed(ScrollNative.ghostty_formatter_set(formatter, 2, &unwrapRows), "Could not unwrap command output.");
         ThrowIfFailed(Native.ghostty_formatter_set(formatter, Native.FormatterOption.Selection, in selection), "Could not format command output.");
         return FormatUtf8(formatter, "Could not format command output.");
     }

@@ -66,6 +66,7 @@ internal sealed class PaneEffects : IDisposable
         : _attention ? "●" : "";
 
     internal bool HasProgress => _current is not null;
+    internal (TerminalProgressState State, int Percent)? Progress => _current;
 
     internal void Apply(IReadOnlyList<TerminalEffect> effects)
     {

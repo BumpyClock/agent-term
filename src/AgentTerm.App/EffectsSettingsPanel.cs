@@ -14,7 +14,7 @@ internal sealed class EffectsSettingsPanel : StackPanel
 {
     private readonly Style _card, _label, _description;
     private readonly ComboBox _write, _read, _limit, _bell, _notifications;
-    private readonly ToggleSwitch _progress, _resize;
+    private readonly ToggleSwitch _progress, _preview, _details, _resize;
     private bool _loading;
 
     internal EffectsSettingsPanel(Style card, Style label, Style description)
@@ -31,6 +31,9 @@ internal sealed class EffectsSettingsPanel : StackPanel
         _notifications = Choices("Notifications", ("Off", NotificationStyle.Off), ("In AgentTerm", NotificationStyle.InApp),
             ("In AgentTerm and Windows", NotificationStyle.InAppAndSystem));
         _progress = Toggle("Show progress");
+        _preview = Toggle("Taskbar activity preview");
+        _details = Toggle("Show task details");
+        _preview.Toggled += (_, _) => _details.IsEnabled = _preview.IsOn;
         _resize = Toggle("Allow window resize requests");
 
         Children.Add(Row("Clipboard writes",
@@ -40,7 +43,9 @@ internal sealed class EffectsSettingsPanel : StackPanel
         Children.Add(Row("Clipboard size limit", "Largest clipboard text a program may write or read. Bigger requests are refused.", _limit));
         Children.Add(Row("Bell", "What happens when a program rings the terminal bell. A background window also flashes its taskbar button.", _bell));
         Children.Add(Row("Notifications", "Desktop notification requests from programs (OSC 9 and OSC 777). Windows notifications appear only while AgentTerm is in the background.", _notifications));
-        Children.Add(Row("Progress", "Show progress a program reports (OSC 9;4) on the pane, the tab, and the taskbar button.", _progress));
+        Children.Add(Row("Progress", "Show reported progress (OSC 9;4) on the pane, tab and taskbar. Also detect changing progress indicators for the taskbar preview.", _progress));
+        Children.Add(Row("Taskbar activity preview", "Hover over the taskbar icon to see active agents and progress across all tabs in this window.", _preview));
+        Children.Add(Row("Show task details", "Include task titles, messages and matching progress lines. These can reveal prompts or sensitive text from background panes.", _details));
         Children.Add(Row("Window resize requests", "Let a program resize the window to a number of rows and columns. Off by default because it can be disruptive.", _resize));
     }
 
@@ -54,6 +59,8 @@ internal sealed class EffectsSettingsPanel : StackPanel
         Bell = Selected(_bell, BellStyle.Visual),
         Notifications = Selected(_notifications, NotificationStyle.InAppAndSystem),
         Progress = _progress.IsOn,
+        TaskbarPreview = _preview.IsOn,
+        TaskbarPreviewDetails = _details.IsOn,
         AllowWindowResize = _resize.IsOn,
     };
 
@@ -68,6 +75,9 @@ internal sealed class EffectsSettingsPanel : StackPanel
         Select(_bell, options.Bell);
         Select(_notifications, options.Notifications);
         _progress.IsOn = options.Progress;
+        _preview.IsOn = options.TaskbarPreview;
+        _details.IsEnabled = options.TaskbarPreview;
+        _details.IsOn = options.TaskbarPreviewDetails;
         _resize.IsOn = options.AllowWindowResize;
         _loading = false;
     }
