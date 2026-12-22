@@ -69,6 +69,7 @@ internal static partial class StartupChecks
                 };
                 window.Activate();
                 await AssertOutputAsync(initialTab, report, "initial " + position);
+                AssertDefaultSize(window, report);
                 if (startupGeometry is not { } geometry)
                     throw new Exception("Did not capture initial shell geometry when the terminal page loaded.");
                 if (geometry.Actual != geometry.Expected)
@@ -141,6 +142,7 @@ internal static partial class StartupChecks
 
                 var active = (TerminalTab)((TabViewItem)tabs.SelectedItem).Content;
                 var originalPage = active.ActivePage;
+                AssertPaneClose(active, offered: false);
                 var directory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
                 Field<TerminalSession>(originalPage, "_session").Send($"cd /d \"{directory}\"\r");
                 await WaitAsync(() => IsIn(originalPage, directory), "source pane directory change");
@@ -150,6 +152,7 @@ internal static partial class StartupChecks
                 active.Split(sideBySide: false);
                 if (!IsIn(active.ActivePage, directory)) throw new Exception("Splitting a pane before its first prompt lost the directory.");
                 await WaitAsync(() => active.PaneCount == 3, "rapid split pane creation");
+                AssertPaneClose(active, offered: true);
                 await AssertOutputAsync(active, report, "rapid split pane");
                 await active.CloseActivePaneAsync();
                 await WaitAsync(() => active.PaneCount == 2, "rapid split pane close");
@@ -165,7 +168,10 @@ internal static partial class StartupChecks
                 await AssertQueueSaturationKeepsSessionAsync(active, report);
                 await active.CloseActivePaneAsync();
                 await AssertOutputAsync(active, report, "surviving pane");
+                AssertPaneClose(active, offered: false);
+                report.Add("PASS panes offer a close button only while their tab has several.");
                 report.Add("PASS rapid tab creation, switching, split and pane close.");
+                await AssertLateFocusAsync(active, report);
 
                 var powershell = ShellProfile.DiscoverBuiltIn().First(p => p.Id is "pwsh" or "powershell") with { Arguments = "-NoLogo -NoProfile" };
                 active.SplitDuplicate(powershell);
@@ -528,6 +534,49 @@ internal static partial class StartupChecks
         await session.DispatchAsync(_ => { });
         await AssertOutputAsync(tab, report, "input after held capture");
         report.Add("PASS text input returns while the pane render lock is held; accepted input and subsequent shell commands retain ordering.");
+    }
+
+    private static async Task AssertLateFocusAsync(TerminalTab tab, List<string> report)
+    {
+        static bool Focused(MainPage page) => ((TerminalSurface)page.FindName("Terminal")).Input.FocusState != FocusState.Unfocused;
+        var first = tab.ActivePage;
+        tab.Split(sideBySide: true);
+        var second = tab.ActivePage;
+        await WaitAsync(() => Focused(second) && tab.CanSplit(sideBySide: false), "second pane focus");
+        tab.FocusAdjacentPane(-1, 0);
+        await WaitAsync(() => Focused(first), "first pane focus");
+        await Task.Delay(100);
+        // The second pane takes focus, but its GotFocus event is still queued when the split makes the third pane active.
+        tab.FocusAdjacentPane(1, 0);
+        second.FocusTerminal();
+        if (!Focused(second)) throw new Exception("The second pane did not take focus before the split.");
+        tab.Split(sideBySide: false);
+        var third = tab.ActivePage;
+        await WaitAsync(() => Focused(third), "the newest pane taking focus after a late focus event");
+        await Task.Delay(100);
+        if (!ReferenceEquals(tab.ActivePage, third)) throw new Exception("A late focus event made an older pane active.");
+        await tab.CloseActivePaneAsync();
+        await WaitAsync(() => Focused(second), "second pane focus after close");
+        await tab.CloseActivePaneAsync();
+        await WaitAsync(() => Focused(first), "first pane focus after close");
+        report.Add("PASS a late focus event from an older pane leaves the newest split active and focused.");
+    }
+
+    private static void AssertDefaultSize(Window window, List<string> report)
+    {
+        var scale = window.Content.XamlRoot.RasterizationScale;
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+        var expected = new Windows.Graphics.SizeInt32(Math.Min((int)Math.Round(1040 * scale), area.Width), Math.Min((int)Math.Round(760 * scale), area.Height));
+        var actual = window.AppWindow.Size;
+        if (actual != expected) throw new Exception($"The window opened at {actual.Width}x{actual.Height} instead of {expected.Width}x{expected.Height}.");
+        report.Add($"PASS the first window opens at its DIP size: {actual.Width}x{actual.Height} pixels at scale {scale}, work area {area.Width}x{area.Height}.");
+    }
+
+    private static void AssertPaneClose(TerminalTab tab, bool offered)
+    {
+        var headers = Descendants(tab).OfType<PaneHeader>().ToArray();
+        if (headers.Length != tab.PaneCount || headers.Any(header => header.CanClose != offered))
+            throw new Exception($"Expected {tab.PaneCount} pane headers with close offered={offered}, got {string.Join(", ", headers.Select(header => header.CanClose))}.");
     }
 
     private static async Task AssertIndependentPaneSchedulingAsync(TerminalTab tab, List<string> report)

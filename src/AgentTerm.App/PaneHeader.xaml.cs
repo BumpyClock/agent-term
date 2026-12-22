@@ -21,6 +21,18 @@ public sealed partial class PaneHeader : UserControl
 
     internal bool Compact => PaneMenuButton.Visibility == Visibility.Visible;
 
+    /// <summary>Whether the header offers to close the pane. A tab's only pane closes with its tab instead.</summary>
+    internal bool CanClose
+    {
+        get => CloseButton.Visibility == Visibility.Visible;
+        set
+        {
+            if (CanClose == value) return;
+            CloseButton.Visibility = CloseMenuSeparator.Visibility = CloseMenuItem.Visibility = value ? Visibility.Visible : Visibility.Collapsed;
+            Relayout();
+        }
+    }
+
     internal AgentStatusBar? AgentBar
     {
         get => _agentBar;
@@ -39,7 +51,8 @@ public sealed partial class PaneHeader : UserControl
     private void Relayout()
     {
         if (Root.ActualWidth <= 0) return;
-        var actions = PaneActions.Children.Sum(child => ((FrameworkElement)child).Width) + PaneActions.Spacing * (PaneActions.Children.Count - 1);
+        var actions = PaneActions.Children.Cast<FrameworkElement>().Where(child => child.Visibility == Visibility.Visible)
+            .Sum(child => child.Width + PaneActions.Spacing) - PaneActions.Spacing;
         var agent = 0.0;
         if (_agentBar is not null)
         {

@@ -19,6 +19,9 @@ internal static class PaneHeaderChecks
     {
         public bool TaskShown => !SurfaceOpen && Agent is AgentState.Starting or AgentState.Running or AgentState.Interrupting
             or AgentState.WaitingForApproval or AgentState.WaitingForInput;
+        public bool TaskLabelShown => TaskShown && Agent is AgentState.WaitingForApproval or AgentState.WaitingForInput;
+        public bool StatusShown => EntryUnavailable || Prompt is ShellPromptState.Unknown or ShellPromptState.Initializing or ShellPromptState.Exited;
+        public bool HasText => TaskLabelShown || StatusShown || Interact;
     }
 
     private static readonly State Idle = new("idle", ShellPromptState.Ready, false, AgentState.Idle, false, false);
@@ -58,9 +61,12 @@ internal static class PaneHeaderChecks
         await Program.WaitAsync(() => header.ActualWidth > 0);
         try
         {
-            foreach (var width in new[] { NarrowWidth, NormalWidth })
-                foreach (var state in States)
-                    await CheckAsync(header, bar, state, width, compact: width == NarrowWidth);
+            Check(!header.CanClose, "A new header must not offer to close a tab's only pane.");
+            // Without a close button, the split buttons fit at the minimum pane width unless the agent bar shows text.
+            foreach (var canClose in new[] { false, true })
+                foreach (var width in new[] { NarrowWidth, NormalWidth })
+                    foreach (var state in States)
+                        await CheckAsync(header, bar, state, width, compact: width == NarrowWidth && (canClose || state.HasText), canClose);
 
             await CheckAsync(header, bar, Idle, MidWidth, compact: false);
             await CheckAsync(header, bar, Handoff, MidWidth, compact: false);
@@ -70,19 +76,22 @@ internal static class PaneHeaderChecks
             await CheckAsync(header, bar, Handoff, NarrowWidth, compact: true);
 
             await CheckActionsAsync(header, bar, raised);
+            header.CanClose = false;
+            Check(MenuItems(header).SequenceEqual(new[] { "Split pane right", "Split pane down" }), "A tab's only pane must not list Close pane or its separator.");
         }
         finally { window.AppWindow.Resize(size); }
         Console.WriteLine($"Pane header fit {States.Length} task and input handoff states at {NarrowWidth} and {NormalWidth} DIP, and switched layout both ways at {MidWidth} DIP.");
     }
 
-    private static async Task CheckAsync(PaneHeader header, AgentStatusBar bar, State state, double width, bool compact)
+    private static async Task CheckAsync(PaneHeader header, AgentStatusBar bar, State state, double width, bool compact, bool canClose = true)
     {
         header.Width = width;
+        header.CanClose = canClose;
         bar.ShowShellStatus(state.Prompt, state.EntryUnavailable);
         bar.ShowTask(state.Agent, !state.SurfaceOpen);
         bar.ShowInteract(state.Interact);
         await Task.Delay(150);
-        var where = $"{state.Name} at {width} DIP";
+        var where = $"{state.Name} at {width} DIP, canClose={canClose}";
         Check(Math.Abs(header.ActualWidth - width) < Tolerance, $"{where}: the header measured {header.ActualWidth} DIP.");
         Check(header.Compact == compact, $"{where}: expected compact={compact}, got {header.Compact}.");
 
@@ -90,11 +99,13 @@ internal static class PaneHeaderChecks
         var task = Named<Button>(bar, "TaskStatusButton");
         var interact = Named<Button>(bar, "InteractButton");
         var menu = Named<Button>(header, "PaneMenuButton");
-        var actions = new[] { Named<Button>(header, "SplitRightButton"), Named<Button>(header, "SplitDownButton"), Named<Button>(header, "CloseButton") };
+        var close = Named<Button>(header, "CloseButton");
+        var splits = new[] { Named<Button>(header, "SplitRightButton"), Named<Button>(header, "SplitDownButton") };
 
         Check(IsShown(task) == state.TaskShown, $"{where}: task reopen visible={IsShown(task)}, expected {state.TaskShown}.");
         Check(IsShown(interact) == state.Interact, $"{where}: input handoff visible={IsShown(interact)}, expected {state.Interact}.");
-        Check(IsShown(menu) == compact && actions.All(action => IsShown(action) != compact), $"{where}: pane actions do not match the layout.");
+        Check(IsShown(menu) == compact && splits.All(split => IsShown(split) != compact), $"{where}: pane actions do not match the layout.");
+        Check(IsShown(close) == (canClose && !compact), $"{where}: close button visible={IsShown(close)}.");
 
         if (state.TaskShown) Check(AutomationProperties.GetName(task).EndsWith(". Open the agent task") && AutomationProperties.GetName(task).Length > ". Open the agent task".Length, $"{where}: task reopen has no state in its name.");
         if (state.Interact) Check(AutomationProperties.GetName(interact) == "Type into the agent's running command", $"{where}: input handoff lost its name.");
@@ -103,9 +114,8 @@ internal static class PaneHeaderChecks
         var label = Named<FrameworkElement>(bar, "TaskStatusLabelHost");
         var interactLabel = Named<FrameworkElement>(bar, "InteractLabel");
         var status = Named<TextBlock>(bar, "ShellStatus");
-        var statusShown = state.Prompt is ShellPromptState.Unknown or ShellPromptState.Initializing or ShellPromptState.Exited || state.EntryUnavailable;
-        Check(IsShown(status) == statusShown, $"{where}: shell status must remain visible in both layouts.");
-        if (statusShown)
+        Check(IsShown(status) == state.StatusShown, $"{where}: shell status must remain visible in both layouts.");
+        if (state.StatusShown)
         {
             var detail = AutomationProperties.GetName(status);
             Check(detail.Length > 0 && Equals(ToolTipService.GetToolTip(status), detail), $"{where}: shell status needs its full accessible explanation and tooltip.");
@@ -114,26 +124,22 @@ internal static class PaneHeaderChecks
         }
         if (!compact)
         {
-            var needsLabel = state.Agent is AgentState.WaitingForApproval or AgentState.WaitingForInput;
-            Check(IsShown(label) == (state.TaskShown && needsLabel), $"{where}: only approval and answer states need a visible task label.");
+            Check((IsShown(task) && IsShown(label)) == state.TaskLabelShown, $"{where}: only approval and answer states need a visible task label.");
             Check(!state.Interact || IsShown(interactLabel), $"{where}: the full layout must keep the input handoff label.");
-            Check(!statusShown || status.Text.Length > 1, $"{where}: the full layout must keep the shell status text.");
+            Check(!state.StatusShown || status.Text.Length > 1, $"{where}: the full layout must keep the shell status text.");
         }
 
         var root = (FrameworkElement)header.Content;
         var right = width - ((Grid)root).Padding.Right;
-        var controls = new List<FrameworkElement>();
-        if (IsShown(task)) controls.Add(task);
-        if (IsShown(interact)) controls.Add(interact);
-        controls.AddRange(compact ? new[] { menu } : actions);
-        var bounds = controls.Select(control => (Control: control, Rect: Bounds(control, header))).OrderBy(item => item.Rect.X).ToArray();
+        var bounds = new[] { task, interact, menu, close }.Concat(splits).Where(IsShown)
+            .Select(control => (Control: control, Rect: Bounds(control, header))).OrderBy(item => item.Rect.X).ToArray();
         foreach (var (control, rect) in bounds)
         {
             var id = AutomationProperties.GetName(control);
             Check(rect.Width > 0 && rect.Height > 0, $"{where}: \"{id}\" has no size.");
             Check(rect.X >= -Tolerance && rect.Right <= right + Tolerance, $"{where}: \"{id}\" spans {rect.X:F1}..{rect.Right:F1}, outside 0..{right:F1}.");
             Check(rect.Width + Tolerance >= control.DesiredSize.Width, $"{where}: \"{id}\" is clipped to {rect.Width:F1} of {control.DesiredSize.Width:F1} DIP.");
-            Check(control is Control { IsEnabled: true, IsTabStop: true }, $"{where}: \"{id}\" is not keyboard reachable.");
+            Check(control is { IsEnabled: true, IsTabStop: true }, $"{where}: \"{id}\" is not keyboard reachable.");
         }
         for (var i = 1; i < bounds.Length; i++)
             Check(bounds[i - 1].Rect.Right <= bounds[i].Rect.X + Tolerance, $"{where}: controls overlap at {bounds[i].Rect.X:F1}.");
@@ -157,8 +163,8 @@ internal static class PaneHeaderChecks
             new ButtonAutomationPeer(Named<Button>(bar, id)).Invoke();
         var menuButton = Named<Button>(header, "PaneMenuButton");
         var menu = (MenuFlyout)menuButton.Flyout;
-        var names = menu.Items.OfType<MenuFlyoutItem>().Select(item => item.Text).ToArray();
-        Check(names.SequenceEqual(new[] { "Split pane right", "Split pane down", "Close pane" }), $"The pane action menu lists {string.Join(", ", names)}.");
+        var names = MenuItems(header);
+        Check(names.SequenceEqual(new[] { "Split pane right", "Split pane down", "-", "Close pane" }), $"The pane action menu lists {string.Join(", ", names)}.");
         foreach (var item in menu.Items.OfType<MenuFlyoutItem>())
         {
             menu.ShowAt(menuButton);
@@ -169,6 +175,10 @@ internal static class PaneHeaderChecks
         menu.Hide();
         Check(raised.SequenceEqual(new[] { "task", "interact", "split right", "split down", "close" }), $"Compact actions raised {string.Join(", ", raised)}.");
     }
+
+    private static string[] MenuItems(PaneHeader header) =>
+        ((MenuFlyout)Named<Button>(header, "PaneMenuButton").Flyout).Items.Where(item => item.Visibility == Visibility.Visible)
+            .Select(item => item is MenuFlyoutItem action ? action.Text : "-").ToArray();
 
     private static Grid Context()
     {

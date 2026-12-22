@@ -50,6 +50,7 @@ internal sealed partial class TerminalPane : UserControl, IDisposable
     internal void SetFocused(bool focused, bool multiplePanes)
     {
         ActiveBorder.Visibility = focused && multiplePanes ? Visibility.Visible : Visibility.Collapsed;
+        Header.CanClose = multiplePanes;
     }
 
     private void Pane_Loaded(object sender, RoutedEventArgs e) => ApplyMaterial();

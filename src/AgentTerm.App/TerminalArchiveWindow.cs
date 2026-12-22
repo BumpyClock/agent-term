@@ -94,7 +94,7 @@ internal sealed class TerminalArchiveWindow : Window
         root.Children.Add(help); Grid.SetRow(help, 2);
         Content = root;
         _surface.MetricsChanged += Refresh;
-        AppWindow.Resize(new Windows.Graphics.SizeInt32(1040, 760));
+        WindowPlacement.ApplyDefault(AppWindow);
         Closed += (_, _) => { _closed = true; _findCancellation?.Cancel(); _surface.ReleaseResources(); _terminal.Dispose(); };
         Refresh();
     }
