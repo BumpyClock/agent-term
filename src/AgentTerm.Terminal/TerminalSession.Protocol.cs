@@ -86,7 +86,11 @@ public sealed partial class TerminalSession
                 _progress.Prompt(prompt, _terminal);
                 break;
             case TerminalTitleChanged title: _title = title.Title; break;
+            case TerminalWorkingDirectoryChanged directory:
+                _workingDirectory = ShellDirectory.FromReport(directory.Report, _profile);
+                break;
             case TerminalReset:
+                _workingDirectory = null;
                 _programStatus.Reset();
                 _progress.Reset();
                 ClearTitle();

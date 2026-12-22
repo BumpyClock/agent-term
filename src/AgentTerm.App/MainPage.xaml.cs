@@ -107,6 +107,9 @@ public sealed partial class MainPage : Page, IAsyncDisposable
     }
 
     public ShellProfile Profile { get; }
+    // Only the first session starts here. A restart uses the profile's directory.
+    private ShellDirectory? _initialDirectory;
+    internal ShellDirectory? WorkingDirectory => _session?.ReadWorkingDirectory() ?? _initialDirectory;
     internal string ProgramTitle
     {
         get
@@ -128,9 +131,10 @@ public sealed partial class MainPage : Page, IAsyncDisposable
 
     public MainPage() : this(ShellProfile.Default) { }
 
-    public MainPage(ShellProfile profile)
+    public MainPage(ShellProfile profile, ShellDirectory? initialDirectory = null)
     {
         Profile = profile;
+        _initialDirectory = initialDirectory;
         _appearance = TerminalPreferences.Current.ResolveAppearance(profile.Id);
         _agent = new(App.AgentHarness, () => _session);
         InitializeComponent();
@@ -263,7 +267,8 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             _sentGrid = new(_columns, _rows, _hostCellWidth, _hostCellHeight);
             session.SetBottomAnchored(TerminalPreferences.Current.TerminalStartPosition == TerminalStartPosition.Bottom);
             session.SetTheme(CurrentTheme);
-            _startup = Task.Run(session.Start);
+            var directory = _initialDirectory;
+            _startup = Task.Run(() => session.Start(directory));
             await _startup;
             if (_session != session || _state != SessionState.Starting)
                 return;
@@ -287,6 +292,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
                 ShowFailure(exception);
             }
         }
+        finally { _initialDirectory = null; }
     }
 
     private async Task ObserveExitAsync(TerminalSession session)

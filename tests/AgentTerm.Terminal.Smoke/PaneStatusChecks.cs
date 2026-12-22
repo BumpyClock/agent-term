@@ -22,6 +22,7 @@ internal static class PaneStatusChecks
         Check(ShellDirectory.FromReport("file://remote-host/C:/repo", windows) is null, "Remote OSC reports must not trigger local Git.");
         Check(ShellDirectory.FromReport("file://localhost/home/dev/repo", windows with { Id = "wsl:Ubuntu" }) == new ShellDirectory("/home/dev/repo", "Ubuntu"), "WSL reports must retain their distribution.");
         Check(ShellDirectory.FromReport("file://localhost/C:/bad%1Bpath", windows) is null, "Control-containing reports must be rejected.");
+        CheckSplitDirectories(windows);
         var oid = new string('a', 40);
         var renamed = GitStatusParser.ParseStatus($"# branch.oid {oid}\0# branch.head feature/long\0# branch.ab +2 -3\02 R. N... 100644 100644 100644 {oid} {oid} R100 new\0? old-looking-name\0? untracked\0");
         Check(renamed.Staged && renamed.Untracked && renamed.Ahead == 2 && renamed.Behind == 3, "Renames must consume their source record and tracking counts must survive.");
@@ -37,6 +38,28 @@ internal static class PaneStatusChecks
         Check(watched == 2 && unwatched == 12, $"An idle watched pane must query twice per minute and an unwatched pane every 5 s. Actual: {watched}, {unwatched}.");
         await RepositoriesAsync();
         Console.WriteLine($"Pane status checks passed native OSC metadata, URI boundaries, Git fixtures, shared repository queries, unchanged-result suppression, and watched scheduling (idle Git queries per minute: {watched} watched, {unwatched} unwatched).");
+    }
+
+    private static void CheckSplitDirectories(ShellProfile windows)
+    {
+        var local = new ShellDirectory(Path.GetTempPath());
+        Check(windows.ForSplit(local) == (windows with { StartingDirectory = local.Path }), "A split must launch in the reported directory.");
+        Check(windows.ForSplit(null) == windows && windows.ForSplit(local, _ => false) == windows,
+            "An unknown or deleted directory must preserve the profile default.");
+        var longest = new ShellDirectory(Path.GetPathRoot(local.Path)!.PadRight(258, 'a'));
+        Check(windows.ForSplit(longest, _ => true).StartingDirectory == longest.Path &&
+            windows.ForSplit(longest with { Path = longest.Path + "a" }, _ => true) == windows,
+            "A directory too long to start a process in must preserve the profile default.");
+
+        var wsl = new ShellProfile("wsl:Ubuntu", "Ubuntu", "wsl.exe", "--distribution \"Ubuntu\" --cd ~", windows.StartingDirectory);
+        var linux = new ShellDirectory("/home/dev/space é # %20", "Ubuntu");
+        var split = wsl.ForSplit(linux, path => path == @"\\wsl.localhost\Ubuntu\home\dev\space é # %20");
+        Check(split == (wsl with { Arguments = "--distribution \"Ubuntu\" --cd \"/home/dev/space é # %20\"" }),
+            "WSL must receive the Linux path as one argument and retain its Windows launch directory.");
+        Check(wsl.ForSplit(linux, _ => false) == wsl, "A missing WSL directory must keep the default --cd ~.");
+        Check(wsl.ForSplit(linux with { WslDistribution = "Debian" }, _ => true) == wsl &&
+            wsl.ForSplit(local, _ => true) == wsl && windows.ForSplit(linux, _ => true) == windows,
+            "Splits must not pass paths between Windows and WSL or between distributions.");
     }
 
     private sealed class Probe

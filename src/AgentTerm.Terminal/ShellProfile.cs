@@ -9,6 +9,26 @@ public sealed record ShellProfile(string Id, string Name, string Executable, str
 {
     public static IReadOnlyList<ShellProfile> Discover() => [.. DiscoverBuiltIn(), .. DiscoverWsl()];
 
+    // CreateProcess refuses to start in a longer directory, even one that exists.
+    private const int MaximumStartingDirectory = 258;
+
+    internal ShellProfile ForSplit(ShellDirectory? directory, Func<string, bool>? directoryExists = null)
+    {
+        if (directory is null) return this;
+        directoryExists ??= Directory.Exists;
+        var path = directory.Path;
+        if (Id.StartsWith("wsl:", StringComparison.Ordinal))
+        {
+            var distro = Id[4..];
+            if (directory.WslDistribution != distro || !path.StartsWith('/')) return this;
+            var localPath = $@"\\wsl.localhost\{distro}{path.Replace('/', '\\')}";
+            return directoryExists(localPath) ? this with { Arguments = WslArguments(distro, path) } : this;
+        }
+        return directory.WslDistribution is null && Path.IsPathFullyQualified(path) &&
+            path.Length <= MaximumStartingDirectory && directoryExists(path)
+            ? this with { StartingDirectory = path } : this;
+    }
+
     public static IReadOnlyList<ShellProfile> DiscoverBuiltIn()
     {
         if (!OperatingSystem.IsWindows()) return [];
@@ -46,7 +66,10 @@ public sealed record ShellProfile(string Id, string Name, string Executable, str
     }
 
     private static ShellProfile CreateWsl(string wsl, string distro) => new("wsl:" + distro, distro, wsl,
-        "--distribution " + QuoteArgument(distro) + " --cd ~", Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+        WslArguments(distro), Environment.GetFolderPath(Environment.SpecialFolder.UserProfile));
+
+    private static string WslArguments(string distro, string? directory = null) =>
+        "--distribution " + QuoteArgument(distro) + " --cd " + (directory is null ? "~" : QuoteArgument(directory));
 
     private static IReadOnlyList<string> FindWslDistributions(string executable)
     {
