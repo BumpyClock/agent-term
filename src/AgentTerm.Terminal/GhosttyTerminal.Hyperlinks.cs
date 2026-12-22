@@ -4,7 +4,6 @@ namespace AgentTerm.Terminal;
 
 public sealed partial class GhosttyTerminal
 {
-    private const int NativeOutOfSpace = -3;
     private const int MaxNativeUriBytes = 1 << 20;
 
     /// <summary>
@@ -85,7 +84,7 @@ public sealed partial class GhosttyTerminal
     {
         nuint needed = 0;
         var result = LinkNative.ghostty_grid_ref_hyperlink_uri(&reference, null, 0, &needed);
-        if (result != NativeOutOfSpace || needed == 0 || needed > MaxNativeUriBytes) return null;
+        if (result != NativeResult.OutOfSpace || needed == 0 || needed > MaxNativeUriBytes) return null;
         var uri = new byte[(int)needed];
         nuint written = 0;
         fixed (byte* pointer = uri)

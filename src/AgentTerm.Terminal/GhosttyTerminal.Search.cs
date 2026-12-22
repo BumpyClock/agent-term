@@ -217,14 +217,10 @@ public sealed partial class GhosttyTerminal
     }
 
     /// <summary>True when a terminal selection exists that search did not install, such as a pointer or keyboard selection.</summary>
-    internal unsafe bool HasUserSelection()
+    internal bool HasUserSelection()
     {
         ThrowIfDisposed();
-        Native.Selection selected = default;
-        var result = RenderNative.ghostty_terminal_get(_handle, (int)TerminalData.Selection, &selected);
-        if (result == NativeResult.NoValue) return false;
-        ThrowIfFailed(result, "Could not read terminal selection.");
-        return _searchSelection is null || ToScreen(selected) != _searchSelection;
+        return ReadSelection() is { } selected && (_searchSelection is null || ToScreen(selected) != _searchSelection);
     }
 
     // Read both snapshots together. Native search owns the tracked match; no borrowed
@@ -233,13 +229,11 @@ public sealed partial class GhosttyTerminal
     {
         ThrowIfDisposed();
         if (_search is null) return false;
-        Native.Selection match = default, selected = default;
+        Native.Selection match = default;
         var result = SearchNative.ghostty_search_get(_search, SearchDataSelectedMatch, &match);
         if (result == NativeResult.NoValue) return false;
         ThrowIfFailed(result, "Could not read selected search match.");
-        result = RenderNative.ghostty_terminal_get(_handle, (int)TerminalData.Selection, &selected);
-        if (result == NativeResult.NoValue) return false;
-        ThrowIfFailed(result, "Could not read terminal selection.");
+        if (ReadSelection() is not { } selected) return false;
         if (match.Rectangle != selected.Rectangle ||
             !match.Start.Equals(selected.Start) || !match.End.Equals(selected.End)) return false;
         return MatchText(selected, _searchCaseSensitive);

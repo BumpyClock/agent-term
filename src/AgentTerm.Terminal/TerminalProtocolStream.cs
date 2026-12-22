@@ -26,7 +26,6 @@ public sealed class TerminalProtocolStream
     private bool _awaitingTerminator;
     private bool _retained;
     private bool _markerPending;
-    private int _length;
 
     /// <param name="retainPrefix">Only OSC content starting with these bytes is buffered and reported. Empty retains all.</param>
     /// <param name="retainLimit">Longest OSC content reported; longer strings are never buffered past this size.</param>
@@ -106,7 +105,6 @@ public sealed class TerminalProtocolStream
         if (_inside == TerminalStringKind.Osc)
         {
             _content.Clear();
-            _length = 0;
             _retained = true;
         }
         ControlStringStarted?.Invoke();
@@ -128,9 +126,7 @@ public sealed class TerminalProtocolStream
 
     private void Collect(ReadOnlySpan<byte> content)
     {
-        if (content.IsEmpty) return;
-        _length = (int)Math.Min(_limit + 1L, (long)_length + content.Length);
-        if (!_retained) return;
+        if (!_retained || content.IsEmpty) return;
         if (content.Length > _limit - _content.Count) { Discard(); return; }
         var verified = _content.Count;
         _content.AddRange(content);
@@ -149,7 +145,7 @@ public sealed class TerminalProtocolStream
     {
         var content = CollectionsMarshal.AsSpan(_content);
         if (content.Length < _prefix.Length) return;
-        Sequence?.Invoke(Encoding.Latin1.GetString(content), _length + 2 + terminatorLength);
+        Sequence?.Invoke(Encoding.Latin1.GetString(content), content.Length + 2 + terminatorLength);
     }
 
     // An ESC run directly before a string introducer belongs to that introducer, or was cut short by a C1 introducer.

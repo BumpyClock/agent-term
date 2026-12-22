@@ -120,45 +120,37 @@ public sealed partial class GhosttyTerminal : IDisposable
     public string ReadText()
     {
         ThrowIfDisposed();
-        var result = Native.ghostty_formatter_terminal_new(IntPtr.Zero, out var formatter, _handle);
-        ThrowIfFailed(result, "Could not create a libghostty-vt formatter.");
+        var selection = new Native.Selection();
+        ThrowIfFailed(Native.ghostty_terminal_grid_ref(_handle, new Native.Point(), out selection.Start),
+            "Could not find the first active terminal cell.");
+        var end = new Native.Point
+        {
+            Value = new Native.PointValue { X = (ushort)(_columns - 1), Y = (uint)(_rows - 1) }
+        };
+        ThrowIfFailed(Native.ghostty_terminal_grid_ref(_handle, end, out selection.End),
+            "Could not find the last active terminal cell.");
+        return FormatPlain(selection, unwrap: false);
+    }
 
+    private unsafe string FormatPlain(Native.Selection selection, bool unwrap = true)
+    {
+        ThrowIfFailed(Native.ghostty_formatter_terminal_new(IntPtr.Zero, out var ptr, _handle), "Could not create text formatter.");
         try
         {
-            using var formatterHandle = new FormatterHandle(formatter);
-
-            var selection = new Native.Selection();
-            result = Native.ghostty_terminal_grid_ref(_handle, new Native.Point(), out selection.Start);
-            ThrowIfFailed(result, "Could not find the first active terminal cell.");
-            var end = new Native.Point
-            {
-                Value = new Native.PointValue { X = (ushort)(_columns - 1), Y = (uint)(_rows - 1) }
-            };
-            result = Native.ghostty_terminal_grid_ref(_handle, end, out selection.End);
-            ThrowIfFailed(result, "Could not find the last active terminal cell.");
-            result = Native.ghostty_formatter_set(formatterHandle, Native.FormatterOption.Selection, in selection);
-            ThrowIfFailed(result, "Could not select the active terminal grid.");
-
-            result = Native.ghostty_formatter_format_alloc(formatterHandle, IntPtr.Zero, out var output, out var length);
-            ThrowIfFailed(result, "Could not format the libghostty-vt terminal.");
+            using var formatter = new FormatterHandle(ptr);
+            byte unwrapRows = (byte)(unwrap ? 1 : 0);
+            ThrowIfFailed(ScrollNative.ghostty_formatter_set(formatter, 2, &unwrapRows), "Could not set text wrapping.");
+            ThrowIfFailed(Native.ghostty_formatter_set(formatter, Native.FormatterOption.Selection, in selection), "Could not select terminal text.");
+            ThrowIfFailed(Native.ghostty_formatter_format_alloc(formatter, IntPtr.Zero, out var output, out var length), "Could not format terminal text.");
             try
             {
-                if (length == 0)
-                    return string.Empty;
                 if (length > int.MaxValue)
                     throw new InvalidOperationException("Formatted terminal output is too large for a managed string.");
-
-                return Marshal.PtrToStringUTF8(output, (int)length)!;
+                return length == 0 ? string.Empty : Marshal.PtrToStringUTF8(output, (int)length)!;
             }
-            finally
-            {
-                Native.ghostty_free(IntPtr.Zero, output, length);
-            }
+            finally { Native.ghostty_free(IntPtr.Zero, output, length); }
         }
-        finally
-        {
-            GC.KeepAlive(_handle);
-        }
+        finally { GC.KeepAlive(_handle); }
     }
 
     /// <summary>Resizes the terminal grid. Cell dimensions are device pixels. Zero means unknown.</summary>

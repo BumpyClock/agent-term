@@ -122,7 +122,7 @@ public sealed partial class GhosttyTerminal
                 fixed (byte* bufferPtr = buffer)
                     result = InputNative.ghostty_key_encoder_encode(_keyEncoder, _keyEvent, bufferPtr,
                         (nuint)buffer.Length, out written);
-                if (result != InputNative.OutOfSpace)
+                if (result != NativeResult.OutOfSpace)
                 {
                     ThrowIfFailed(result, encodeError);
                     return buffer[..checked((int)written)].ToArray();
@@ -150,14 +150,14 @@ public sealed partial class GhosttyTerminal
         if (text.Length == 0)
             return [];
 
-        bool bracketed = IsInputModeEnabled(InputNative.DecMode.BracketedPaste);
+        bool bracketed = ReadMode(BracketedPasteMode);
         var utf8 = Encoding.UTF8.GetBytes(text);
         const string encodeError = "Could not encode a libghostty-vt paste.";
         fixed (byte* utf8Ptr = utf8)
         {
             var result = InputNative.ghostty_paste_encode(utf8Ptr, (nuint)utf8.Length, bracketed,
                 null, 0, out var needed);
-            if (result != InputNative.OutOfSpace)
+            if (result != NativeResult.OutOfSpace)
             {
                 ThrowIfFailed(result, encodeError);
                 return [];
@@ -175,7 +175,7 @@ public sealed partial class GhosttyTerminal
     public unsafe byte[] EncodeFocus(bool focused)
     {
         ThrowIfDisposed();
-        if (!IsInputModeEnabled(InputNative.DecMode.FocusEvent))
+        if (!ReadMode(FocusEventMode))
             return [];
 
         var output = new byte[3]; // CSI I or CSI O.
@@ -183,14 +183,6 @@ public sealed partial class GhosttyTerminal
             ThrowIfFailed(InputNative.ghostty_focus_encode(focused ? 0 : 1, outputPtr,
                 (nuint)output.Length, out _), "Could not encode a libghostty-vt focus report.");
         return output;
-    }
-
-    private bool IsInputModeEnabled(InputNative.DecMode mode)
-    {
-        var config = new InputNative.ModeConfig { Mode = mode };
-        ThrowIfFailed(InputNative.ghostty_terminal_get(_handle, InputNative.TerminalDataMode, ref config),
-            $"Could not read libghostty-vt mode {(ushort)mode}.");
-        return config.Value != 0;
     }
 
     private void DisposeInput()
@@ -320,8 +312,6 @@ public sealed partial class GhosttyTerminal
     private static partial class InputNative
     {
         private const string Library = "ghostty-vt";
-        internal const int OutOfSpace = -3;
-        internal const int TerminalDataMode = 37;
 
         // Values from ghostty/vt/key/event.h.
         internal enum KeyAction { Release = 0, Press = 1, Repeat = 2 }
@@ -340,16 +330,6 @@ public sealed partial class GhosttyTerminal
             NumpadBegin = 113, NumpadHome = 114, NumpadEnd = 115, NumpadInsert = 116, NumpadDelete = 117,
             NumpadPageUp = 118, NumpadPageDown = 119, Escape = 120,
             F1 = 121, PrintScreen = 148, ScrollLock = 149, Pause = 150
-        }
-
-        // The top bit of GhosttyMode is clear for DEC private modes.
-        internal enum DecMode : ushort { FocusEvent = 1004, BracketedPaste = 2004 }
-
-        [StructLayout(LayoutKind.Sequential)]
-        internal struct ModeConfig
-        {
-            internal DecMode Mode;
-            internal byte Value;
         }
 
         [StructLayout(LayoutKind.Sequential)]
@@ -395,9 +375,6 @@ public sealed partial class GhosttyTerminal
 
         [LibraryImport(Library)]
         internal static partial int ghostty_key_event_set_utf8(KeyEventHandle keyEvent, KeyText text);
-
-        [LibraryImport(Library)]
-        internal static partial int ghostty_terminal_get(TerminalHandle terminal, int data, ref ModeConfig config);
 
         [LibraryImport(Library)]
         internal static unsafe partial int ghostty_paste_encode(byte* data, nuint dataLength,

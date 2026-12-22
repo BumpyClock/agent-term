@@ -105,15 +105,12 @@ public sealed partial class GhosttyTerminal
         if (_selecting && _anchor is not null)
         {
             var anchorResult = ScrollNative.ghostty_tracked_grid_ref_snapshot(_anchor, out anchor);
-            if (anchorResult == -4) { _selecting = false; return; }
+            if (anchorResult == NativeResult.NoValue) { _selecting = false; return; }
             ThrowIfFailed(anchorResult, "Could not read selection anchor.");
         }
         else
         {
-            Native.Selection existing = default;
-            var result = RenderNative.ghostty_terminal_get(_handle, (int)TerminalData.Selection, &existing);
-            if (result == -4) return;
-            ThrowIfFailed(result, "Could not read selection anchor.");
+            if (ReadSelection() is not { } existing) return;
             anchor = existing.Start;
         }
         ThrowIfFailed(Native.ghostty_terminal_grid_ref(_handle, point, out var end), "Could not find selection cell.");
@@ -144,21 +141,10 @@ public sealed partial class GhosttyTerminal
         _viewRevision++;
     }
 
-    public unsafe string? ReadSelectionText()
+    public string? ReadSelectionText()
     {
         ThrowIfDisposed();
-        Native.Selection selection = default;
-        var result = RenderNative.ghostty_terminal_get(_handle, (int)TerminalData.Selection, &selection);
-        if (result == -4) return null;
-        ThrowIfFailed(result, "Could not read selection.");
-        ThrowIfFailed(Native.ghostty_formatter_terminal_new(IntPtr.Zero, out var formatter, _handle), "Could not create selection formatter.");
-        using var handle = new FormatterHandle(formatter);
-        ThrowIfFailed(Native.ghostty_formatter_set(handle, Native.FormatterOption.Selection, in selection), "Could not format selection.");
-        byte unwrap = selection.Rectangle == 0 ? (byte)1 : (byte)0;
-        ThrowIfFailed(ScrollNative.ghostty_formatter_set(handle, 2, &unwrap), "Could not configure selection formatting.");
-        ThrowIfFailed(Native.ghostty_formatter_format_alloc(handle, IntPtr.Zero, out var output, out var length), "Could not format selection.");
-        try { return length == 0 ? string.Empty : Marshal.PtrToStringUTF8(output, checked((int)length))!; }
-        finally { Native.ghostty_free(IntPtr.Zero, output, length); }
+        return ReadSelection() is { } selection ? FormatPlain(selection, selection.Rectangle == 0) : null;
     }
 
     private Native.Point ViewportPoint(int column, int row)
@@ -214,7 +200,7 @@ public sealed partial class GhosttyTerminal
             return;
         }
         var result = ScrollNative.ghostty_tracked_grid_ref_point(_viewportAnchor, 2, out var point);
-        if (result == -4) { _viewportAnchor.Dispose(); _viewportAnchor = null; return; }
+        if (result == NativeResult.NoValue) { _viewportAnchor.Dispose(); _viewportAnchor = null; return; }
         ThrowIfFailed(result, "Could not restore selection viewport.");
         if (ReadViewport().Offset != point.Y)
         {
@@ -222,14 +208,19 @@ public sealed partial class GhosttyTerminal
             _viewRevision++;
         }
     }
-    public unsafe bool HasSelection()
+    public bool HasSelection()
     {
         ThrowIfDisposed();
+        return ReadSelection() is not null;
+    }
+
+    private unsafe Native.Selection? ReadSelection()
+    {
         Native.Selection selection = default;
         var result = RenderNative.ghostty_terminal_get(_handle, (int)TerminalData.Selection, &selection);
-        if (result == -4) return false;
+        if (result == NativeResult.NoValue) return null;
         ThrowIfFailed(result, "Could not read selection.");
-        return true;
+        return selection;
     }
     private static GestureEventHandle NewGestureEvent(int type)
     {
@@ -242,7 +233,7 @@ public sealed partial class GhosttyTerminal
     {
         Native.Selection selection = default;
         var result = ScrollNative.ghostty_selection_gesture_event(_gesture!, _handle, ev, &selection);
-        if (result == -4) return;
+        if (result == NativeResult.NoValue) return;
         ThrowIfFailed(result, "Could not update selection gesture.");
         ThrowIfFailed(Native.ghostty_terminal_set(_handle, 22, (IntPtr)(&selection)), "Could not set selection.");
         _viewRevision++;

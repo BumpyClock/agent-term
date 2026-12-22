@@ -20,7 +20,7 @@ public sealed partial class TerminalSession
     {
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             _terminal.SetCellPixelSize(width, height);
             foreach (var reply in _terminal.TakeResponses())
                 if (_started && _stopTask is null) _connection.SendReply(reply);

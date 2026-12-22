@@ -133,7 +133,7 @@ public sealed partial class GhosttyTerminal
             finally { ContentVersion++; }
         }
         _presentationDirty = true;
-        if (result == NoValue)
+        if (result == NativeResult.NoValue)
         {
             stop = default;
             return data.Length;
@@ -143,8 +143,6 @@ public sealed partial class GhosttyTerminal
             native.Introducer == 1, (TerminalStringEnd)native.End, native.Byte);
         return checked((int)native.Consumed);
     }
-
-    private const int NoValue = -4;
 
     private static unsafe partial class EventsNative
     {

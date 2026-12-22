@@ -12,7 +12,7 @@ public sealed partial class TerminalSession
     {
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             _terminal.SetHostCapabilities(capabilities);
             DrainHostResponses();
         }
@@ -22,7 +22,7 @@ public sealed partial class TerminalSession
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             return _terminal.ReadDiagnosticReport();
         }
     }
@@ -33,7 +33,7 @@ public sealed partial class TerminalSession
     {
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             _terminal.SetUnknownSequenceDiagnostics(enabled);
         }
     }

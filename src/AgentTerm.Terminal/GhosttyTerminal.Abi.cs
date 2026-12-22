@@ -19,7 +19,6 @@ public sealed partial class GhosttyTerminal
         ("GhosttyTerminalScrollbar", typeof(Scrollbar), [("total", "Total"), ("offset", "Offset"), ("len", "Length")]),
         ("GhosttyRenderStateOverscan", typeof(OverscanRequest), [("above", "Above"), ("below", "Below")]),
         ("GhosttyMouseEncoderSize", typeof(MouseNative.EncoderSize), [("size", "Size"), ("screen_width", "ScreenWidth"), ("screen_height", "ScreenHeight"), ("cell_width", "CellWidth"), ("cell_height", "CellHeight"), ("padding_top", "PaddingTop"), ("padding_bottom", "PaddingBottom"), ("padding_right", "PaddingRight"), ("padding_left", "PaddingLeft")]),
-        ("GhosttyTerminalModeConfig", typeof(InputNative.ModeConfig), [("mode", "Mode"), ("value", "Value")]),
         ("GhosttySizeReportSize", typeof(HostNative.Size), [("rows", "Rows"), ("columns", "Columns"), ("cell_width", "CellWidth"), ("cell_height", "CellHeight")]),
         ("GhosttyDeviceAttributes", typeof(HostNative.Attributes), [("primary.conformance_level", "Conformance"), ("primary.features", "Features"), ("primary.num_features", "FeatureCount"), ("secondary.device_type", "DeviceType"), ("secondary.firmware_version", "Firmware"), ("secondary.rom_cartridge", "Cartridge"), ("tertiary.unit_id", "UnitId")]),
         ("GhosttySysImage", typeof(SysImage), [("width", "Width"), ("height", "Height"), ("data", "Data"), ("data_len", "Length")]),

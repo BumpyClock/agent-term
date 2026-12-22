@@ -19,7 +19,7 @@ public sealed partial class GhosttyTerminal
 
     private static class NativeResult
     {
-        public const int Success = 0, OutOfMemory = -1, InvalidValue = -2, OutOfSpace = -3, NoValue = -4;
+        public const int Success = 0, OutOfSpace = -3, NoValue = -4;
     }
 
     private enum RenderStateData
@@ -38,6 +38,8 @@ public sealed partial class GhosttyTerminal
     private enum CursorVisualStyle { Bar = 0, Block = 1, Underline = 2, BlockHollow = 3 }
     private enum TerminalOption { Mode = 35, RenderHold = 42 }
     private enum TerminalData { CursorY = 4, ActiveScreen = 6, Scrollbar = 9, Title = 12, WorkingDirectory = 13, Selection = 31, Mode = 37 }
+    private const ushort FocusEventMode = 1004;
+    private const ushort BracketedPasteMode = 2004;
     private const ushort SynchronizedOutputMode = 2026;
     private const ushort ReverseColorsMode = 5;
 

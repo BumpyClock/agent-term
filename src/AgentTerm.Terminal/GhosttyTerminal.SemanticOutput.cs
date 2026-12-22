@@ -27,7 +27,7 @@ public sealed partial class GhosttyTerminal
 
     /// <summary>Plain text of the command output containing a screen-absolute cell, without changing the selection.</summary>
     public string? ReadCommandOutput(long screenRow, int column) =>
-        CommandOutputAt(screenRow, column) is { } selection ? System.Text.Encoding.UTF8.GetString(FormatPlain(selection)) : null;
+        CommandOutputAt(screenRow, column) is { } selection ? FormatPlain(selection) : null;
 
     private unsafe Native.Selection? CommandOutputAt(long screenRow, int column)
     {
@@ -74,7 +74,7 @@ public sealed partial class GhosttyTerminal
         if (result == NativeResult.NoValue) return null;
         ThrowIfFailed(result, "Could not select command output.");
         if (ToScreen(region) is not { } span || span.StartY != origin.Y || span.StartX != 0) return null;
-        var text = System.Text.Encoding.UTF8.GetString(FormatPlain(region));
+        var text = FormatPlain(region);
         if (text.Contains(startFence, StringComparison.Ordinal)) return null;
         if (text == endFence) return "";
         if (!text.EndsWith("\n" + endFence, StringComparison.Ordinal)) return null;
@@ -96,17 +96,7 @@ public sealed partial class GhosttyTerminal
         var columns = Math.Min(_columns, columnLimit);
         if (Native.ghostty_terminal_grid_ref(_handle, ScreenPoint(0, first), out var start) != 0 ||
             Native.ghostty_terminal_grid_ref(_handle, ScreenPoint((ushort)(columns - 1), last), out var end) != 0) return null;
-        return System.Text.Encoding.UTF8.GetString(FormatPlain(new Native.Selection { Start = start, End = end }, unwrap));
-    }
-
-    private unsafe byte[] FormatPlain(Native.Selection selection, bool unwrap = true)
-    {
-        ThrowIfFailed(Native.ghostty_formatter_terminal_new(IntPtr.Zero, out var ptr, _handle), "Could not create output formatter.");
-        using var formatter = new FormatterHandle(ptr);
-        byte unwrapRows = (byte)(unwrap ? 1 : 0);
-        ThrowIfFailed(ScrollNative.ghostty_formatter_set(formatter, 2, &unwrapRows), "Could not unwrap command output.");
-        ThrowIfFailed(Native.ghostty_formatter_set(formatter, Native.FormatterOption.Selection, in selection), "Could not format command output.");
-        return FormatUtf8(formatter, "Could not format command output.");
+        return FormatPlain(new Native.Selection { Start = start, End = end }, unwrap);
     }
 
     private static unsafe partial class SemanticNative

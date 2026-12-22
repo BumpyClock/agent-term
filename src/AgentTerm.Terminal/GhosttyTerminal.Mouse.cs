@@ -50,7 +50,7 @@ public sealed partial class GhosttyTerminal
 
         // Keep cell reporting in layout units to preserve exact cell boundaries at fractional DPI.
         // SGR pixel reports use physical pixels instead.
-        float scale = IsInputModeEnabled((InputNative.DecMode)1016) ? geometry.PixelScale : 1;
+        float scale = ReadMode(1016) ? geometry.PixelScale : 1;
 
         if (_mouseEncoder is null)
         {
@@ -97,7 +97,7 @@ public sealed partial class GhosttyTerminal
         fixed (byte* pointer = buffer)
             result = MouseNative.ghostty_mouse_encoder_encode(_mouseEncoder, _mouseEvent, pointer,
                 (nuint)buffer.Length, out written);
-        if (result != InputNative.OutOfSpace)
+        if (result != NativeResult.OutOfSpace)
         {
             ThrowIfFailed(result, encodeError);
             return buffer[..checked((int)written)].ToArray();
