@@ -25,12 +25,18 @@ internal readonly record struct Display(PixelRect WorkArea, double Scale);
 /// </summary>
 internal static class WindowPlacementPolicy
 {
+    private const int DefaultWidth = 1040;
+    private const int DefaultHeight = 760;
     private const int CascadeStep = 30;
     // The title bar holds tabs and buttons. Only the gap between them drags, and TabDragRegion keeps it at least this wide.
     private const int DragWidth = 48;
     private const int DragHeight = 32;
     // Settings, GitHub, minimize, maximize and close, to the right of the gap.
     private const int ButtonsWidth = 220;
+
+    /// <summary>The default size in DIPs, moved and shrunk only as far as the screen needs.</summary>
+    public static PixelRect Default(int x, int y, Display display) =>
+        FitInside(new(x, y, (int)Math.Round(DefaultWidth * display.Scale), (int)Math.Round(DefaultHeight * display.Scale)), display.WorkArea);
 
     /// <param name="displays">Every connected screen. Must not be empty.</param>
     /// <param name="occupied">Bounds of other AgentTerm windows, which the result avoids covering exactly.</param>

@@ -69,6 +69,7 @@ internal static partial class StartupChecks
                 };
                 window.Activate();
                 await AssertOutputAsync(initialTab, report, "initial " + position);
+                AssertDefaultSize(window, report);
                 if (startupGeometry is not { } geometry)
                     throw new Exception("Did not capture initial shell geometry when the terminal page loaded.");
                 if (geometry.Actual != geometry.Expected)
@@ -528,6 +529,16 @@ internal static partial class StartupChecks
         await session.DispatchAsync(_ => { });
         await AssertOutputAsync(tab, report, "input after held capture");
         report.Add("PASS text input returns while the pane render lock is held; accepted input and subsequent shell commands retain ordering.");
+    }
+
+    private static void AssertDefaultSize(Window window, List<string> report)
+    {
+        var scale = window.Content.XamlRoot.RasterizationScale;
+        var area = Microsoft.UI.Windowing.DisplayArea.GetFromWindowId(window.AppWindow.Id, Microsoft.UI.Windowing.DisplayAreaFallback.Nearest).WorkArea;
+        var expected = new Windows.Graphics.SizeInt32(Math.Min((int)Math.Round(1040 * scale), area.Width), Math.Min((int)Math.Round(760 * scale), area.Height));
+        var actual = window.AppWindow.Size;
+        if (actual != expected) throw new Exception($"The window opened at {actual.Width}x{actual.Height} instead of {expected.Width}x{expected.Height}.");
+        report.Add($"PASS the first window opens at its DIP size: {actual.Width}x{actual.Height} pixels at scale {scale}, work area {area.Width}x{area.Height}.");
     }
 
     private static async Task AssertIndependentPaneSchedulingAsync(TerminalTab tab, List<string> report)

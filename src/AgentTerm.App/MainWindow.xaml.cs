@@ -12,7 +12,6 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Input;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
-using Windows.Graphics;
 using Windows.System;
 using Windows.UI.Core;
 using Windows.UI.ViewManagement;
@@ -59,7 +58,7 @@ public sealed partial class MainWindow : Window
             ConfigurePreview();
         };
         AppIcon.Apply(AppWindow, WindowRoot.ActualTheme);
-        AppWindow.Resize(new SizeInt32(1040, 760));
+        WindowPlacement.ApplyDefault(AppWindow);
         SystemBackdrop = new MicaBackdrop();
         var statusTimer = DispatcherQueue.CreateTimer();
         statusTimer.Interval = TimeSpan.FromMilliseconds(250);

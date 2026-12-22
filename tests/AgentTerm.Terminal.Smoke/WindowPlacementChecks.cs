@@ -8,10 +8,20 @@ internal static class WindowPlacementChecks
 
     public static void Run()
     {
+        CheckDefault();
         CheckRestore();
         CheckMissingDisplay();
         CheckCascade();
         CheckStore();
+    }
+
+    private static void CheckDefault()
+    {
+        ExpectDefault(100, 80, Laptop, new(100, 80, 1040, 760), "A new window should open where Windows put it.");
+        ExpectDefault(2000, 80, Right, new(2000, 80, 2080, 1520), "A new window should keep its DIP size on a scaled screen.");
+        ExpectDefault(1200, 500, Laptop, new(880, 280, 1040, 760), "A new window should not hang off the screen.");
+        ExpectDefault(100, 80, new(new(0, 0, 1920, 1020), 1.5), new(100, 0, 1560, 1020),
+            "A new window should shrink to a screen too small for its DIP size.");
     }
 
     private static void CheckRestore()
@@ -107,6 +117,12 @@ internal static class WindowPlacementChecks
         {
             if (Directory.Exists(directory)) Directory.Delete(directory, recursive: true);
         }
+    }
+
+    private static void ExpectDefault(int x, int y, Display display, PixelRect expected, string message)
+    {
+        var actual = WindowPlacementPolicy.Default(x, y, display);
+        Assert(actual == expected, $"{message} Expected {expected}, got {actual}.");
     }
 
     private static void Expect(SavedWindow saved, Display[] displays, PixelRect[] occupied, PixelRect expected, string message)

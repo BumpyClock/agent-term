@@ -23,6 +23,16 @@ internal sealed partial class WindowPlacement
         _store = store;
     }
 
+    /// <summary>Gives a new window its default size on the screen Windows chose for it.</summary>
+    public static void ApplyDefault(AppWindow window)
+    {
+        var scale = GetDpiForWindow(Win32Interop.GetWindowFromWindowId(window.Id)) / 96.0;
+        var area = DisplayArea.GetFromWindowId(window.Id, DisplayAreaFallback.Nearest).WorkArea;
+        var bounds = WindowPlacementPolicy.Default(window.Position.X, window.Position.Y,
+            new Display(new PixelRect(area.X, area.Y, area.Width, area.Height), scale));
+        window.MoveAndResize(new RectInt32(bounds.X, bounds.Y, bounds.Width, bounds.Height));
+    }
+
     /// <summary>Call before the window is first shown, so it never appears at its default bounds.</summary>
     public static void Attach(Window window, WindowStateStore store)
     {
