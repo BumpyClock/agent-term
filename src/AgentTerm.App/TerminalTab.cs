@@ -427,7 +427,11 @@ internal sealed class TerminalTab : UserControl, IAsyncDisposable
             RevealRequested?.Invoke();
             if (ActivatePane(pane)) FocusActivePane();
         };
-        view.GotFocus += (_, _) => ActivatePane(pane);
+        view.GotFocus += (_, e) =>
+        {
+            // GotFocus arrives late. By then a split can have moved focus on, and the old pane must not take over again.
+            if (ReferenceEquals(e.OriginalSource, Microsoft.UI.Xaml.Input.FocusManager.GetFocusedElement(view.XamlRoot))) ActivatePane(pane);
+        };
         view.SplitRequested += sideBySide =>
         {
             if (ActivatePane(pane)) Split(sideBySide);

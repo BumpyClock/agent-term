@@ -171,6 +171,7 @@ internal static partial class StartupChecks
                 AssertPaneClose(active, offered: false);
                 report.Add("PASS panes offer a close button only while their tab has several.");
                 report.Add("PASS rapid tab creation, switching, split and pane close.");
+                await AssertLateFocusAsync(active, report);
 
                 var powershell = ShellProfile.DiscoverBuiltIn().First(p => p.Id is "pwsh" or "powershell") with { Arguments = "-NoLogo -NoProfile" };
                 active.SplitDuplicate(powershell);
@@ -533,6 +534,32 @@ internal static partial class StartupChecks
         await session.DispatchAsync(_ => { });
         await AssertOutputAsync(tab, report, "input after held capture");
         report.Add("PASS text input returns while the pane render lock is held; accepted input and subsequent shell commands retain ordering.");
+    }
+
+    private static async Task AssertLateFocusAsync(TerminalTab tab, List<string> report)
+    {
+        static bool Focused(MainPage page) => ((TerminalSurface)page.FindName("Terminal")).Input.FocusState != FocusState.Unfocused;
+        var first = tab.ActivePage;
+        tab.Split(sideBySide: true);
+        var second = tab.ActivePage;
+        await WaitAsync(() => Focused(second) && tab.CanSplit(sideBySide: false), "second pane focus");
+        tab.FocusAdjacentPane(-1, 0);
+        await WaitAsync(() => Focused(first), "first pane focus");
+        await Task.Delay(100);
+        // The second pane takes focus, but its GotFocus event is still queued when the split makes the third pane active.
+        tab.FocusAdjacentPane(1, 0);
+        second.FocusTerminal();
+        if (!Focused(second)) throw new Exception("The second pane did not take focus before the split.");
+        tab.Split(sideBySide: false);
+        var third = tab.ActivePage;
+        await WaitAsync(() => Focused(third), "the newest pane taking focus after a late focus event");
+        await Task.Delay(100);
+        if (!ReferenceEquals(tab.ActivePage, third)) throw new Exception("A late focus event made an older pane active.");
+        await tab.CloseActivePaneAsync();
+        await WaitAsync(() => Focused(second), "second pane focus after close");
+        await tab.CloseActivePaneAsync();
+        await WaitAsync(() => Focused(first), "first pane focus after close");
+        report.Add("PASS a late focus event from an older pane leaves the newest split active and focused.");
     }
 
     private static void AssertDefaultSize(Window window, List<string> report)
