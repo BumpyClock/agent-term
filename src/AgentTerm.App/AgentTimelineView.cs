@@ -17,14 +17,12 @@ internal static class AgentUi
     public const int OutputLines = 12;
     public static readonly string Chevron = Glyph(0xE76C), Check = Glyph(0xE73E), Cross = Glyph(0xE711), Prompt = Glyph(0xE756),
         File = Glyph(0xE8A5), Edit = Glyph(0xE70F), Tool = Glyph(0xE90F), Idea = Glyph(0xE82F), Info = Glyph(0xE946),
-        Stop = Glyph(0xE73B), CopyGlyph = Glyph(0xE8C8), Person = Glyph(0xE77B), Agent = Glyph(0xE99A), Shield = Glyph(0xEA18);
+        Stop = Glyph(0xE73B), CopyGlyph = Glyph(0xE8C8), Person = Glyph(0xE77B), Agent = Glyph(0xE99A);
     private static readonly UISettings Settings = new();
-    private static readonly AccessibilitySettings Accessibility = new();
     public static string Glyph(int code) => ((char)code).ToString();
     public static Style Style(string key) => (Style)Application.Current.Resources[key];
     public static FontFamily Symbols => (FontFamily)Application.Current.Resources["SymbolThemeFontFamily"];
     public static bool Animate => Settings.AnimationsEnabled;
-    public static bool HighContrast => Accessibility.HighContrast;
     public static string TaskStatus(AgentSessionController controller, AgentTask? task) => controller.RunningTask == task && task is not null
         ? controller.State switch
         {
@@ -106,45 +104,6 @@ internal sealed class DisclosureButton : Button
     }
 }
 
-internal interface ITimelineIndicatorPreferences
-{
-    bool Animate { get; }
-    bool HighContrast { get; }
-    event Action Changed;
-}
-
-internal sealed class TimelineIndicatorPreferences : ITimelineIndicatorPreferences
-{
-    private readonly UISettings _settings = new();
-    private readonly AccessibilitySettings _accessibility = new();
-    private Action? _changed;
-    public bool Animate => _settings.AnimationsEnabled;
-    public bool HighContrast => _accessibility.HighContrast;
-    public event Action Changed
-    {
-        add
-        {
-            if (_changed is null)
-            {
-                _settings.AnimationsEnabledChanged += SettingsChanged;
-                // ColorValuesChanged supports unpackaged hosts where HighContrastChanged throws.
-                _settings.ColorValuesChanged += SettingsChanged;
-            }
-            _changed += value;
-        }
-        remove
-        {
-            _changed -= value;
-            if (_changed is null)
-            {
-                _settings.AnimationsEnabledChanged -= SettingsChanged;
-                _settings.ColorValuesChanged -= SettingsChanged;
-            }
-        }
-    }
-    private void SettingsChanged(UISettings sender, object args) => _changed?.Invoke();
-}
-
 internal sealed class AgentTimelineView : StackPanel
 {
     private readonly Dictionary<Guid, IRow> _rows = [];
@@ -159,15 +118,15 @@ internal sealed class AgentTimelineView : StackPanel
     private bool _active;
     private bool _working;
     private (bool Trimmed, bool Activity)? _chrome;
-    private readonly ITimelineIndicatorPreferences _preferences;
+    private readonly IMotionPreferences _preferences;
     private bool _loaded;
     private readonly TextBlock _trimmed = AgentUi.Text("AgentHintText", "Earlier activity in this pane was trimmed.");
     private AgentTask? _task;
     public FontFamily Mono { get; set; } = new("Cascadia Mono, Consolas");
 
-    public AgentTimelineView() : this(new TimelineIndicatorPreferences()) { }
+    public AgentTimelineView() : this(new SystemMotionPreferences()) { }
 
-    internal AgentTimelineView(ITimelineIndicatorPreferences preferences)
+    internal AgentTimelineView(IMotionPreferences preferences)
     {
         _preferences = preferences;
         Spacing = 6;
@@ -265,7 +224,7 @@ internal sealed class AgentTimelineView : StackPanel
 
     private void UpdateIndicatorPolicy()
     {
-        var spinning = _working && _active && _loaded && _preferences.Animate && !_preferences.HighContrast;
+        var spinning = _working && _active && _loaded && _preferences.MotionAllowed;
         _progress.Visibility = _working ? Visibility.Visible : Visibility.Collapsed;
         _progress.IsActive = spinning;
         _staticProgress.Visibility = _working && !spinning ? Visibility.Visible : Visibility.Collapsed;

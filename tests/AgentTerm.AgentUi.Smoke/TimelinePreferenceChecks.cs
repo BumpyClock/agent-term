@@ -2,13 +2,13 @@ using AgentTerm.Agents;
 using AgentTerm_App;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
-using Microsoft.UI.Xaml.Media;
+using static Program;
 
 internal static class TimelinePreferenceChecks
 {
     public static async Task RunAsync(Window window)
     {
-        var preferences = new Preferences();
+        var preferences = new FakeMotionPreferences();
         var fixture = new Program.Harness();
         await using var controller = new AgentSessionController(fixture);
         var view = new AgentTimelineView(preferences);
@@ -46,28 +46,6 @@ internal static class TimelinePreferenceChecks
         {
             await Program.WaitAsync(() => ring.IsActive == spinning && fallback.Visibility == (spinning ? Visibility.Collapsed : Visibility.Visible));
             if (ring.Visibility != Visibility.Visible) throw new Exception("Quiet work must retain its progress affordance.");
-        }
-    }
-
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
-    {
-        yield return root;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-            foreach (var child in Descendants(VisualTreeHelper.GetChild(root, i))) yield return child;
-    }
-
-    private sealed class Preferences : ITimelineIndicatorPreferences
-    {
-        public bool Animate { get; private set; } = true;
-        public bool HighContrast { get; private set; }
-        private Action? _changed;
-        public int Subscribers => _changed?.GetInvocationList().Length ?? 0;
-        public event Action Changed { add => _changed += value; remove => _changed -= value; }
-        public void Set(bool animate, bool highContrast)
-        {
-            Animate = animate;
-            HighContrast = highContrast;
-            _changed?.Invoke();
         }
     }
 }

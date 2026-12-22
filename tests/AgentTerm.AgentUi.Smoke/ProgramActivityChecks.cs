@@ -8,6 +8,7 @@ using System.Text.Json;
 using System.Runtime.InteropServices;
 using System.Reflection;
 using Microsoft.UI.Xaml.Media.Animation;
+using static Program;
 
 internal static class ProgramActivityChecks
 {
@@ -427,11 +428,5 @@ internal static class ProgramActivityChecks
 
     private static ProgramActivity Activity(ProgramStatusIcon icon) => Descendants(icon).OfType<ProgramActivity>().Single();
     private static ContentPresenter AppIcon(ProgramStatusIcon icon) => Descendants(icon).OfType<ContentPresenter>().Single(presenter => presenter.Content is IconElement or Viewbox);
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
-    {
-        yield return root;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-            foreach (var child in Descendants(VisualTreeHelper.GetChild(root, index))) yield return child;
-    }
     private static void Check(bool value, string message) { if (!value) throw new Exception(message); }
 }

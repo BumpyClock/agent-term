@@ -17,7 +17,7 @@ internal sealed partial class ProgramStatusIcon : ContentControl
 
     public ProgramStatusIcon() : this(null) { }
 
-    internal ProgramStatusIcon(Func<bool>? motionAllowed, IProgramIconPreferences? preferences = null)
+    internal ProgramStatusIcon(Func<bool>? motionAllowed, IMotionPreferences? preferences = null)
     {
         _presentation = new ProgramIconPresentation(preferences, motionAllowed);
         IsTabStop = false;
