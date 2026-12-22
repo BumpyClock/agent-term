@@ -37,12 +37,12 @@ try
     await using var session = await harness.OpenAsync(new(location, Terminal: proof), timeout.Token);
     const string command = "paneProofAlias; (Get-Location).Path; $PID";
     await session.SubmitAsync(new(Guid.NewGuid(), "Call run_in_terminal exactly once with this exact command and report its output. Do not guess the value. Command is " + command), timeout.Token);
-    var invoked = false; var returned = false; var assistantText = new System.Text.StringBuilder();
+    var returned = false; var assistantText = new System.Text.StringBuilder();
     string? startedCall = null, approvedCall = null, executedCall = null;
     await foreach (var item in session.Events(timeout.Token))
     {
         if (item is TextDelta text) assistantText.Append(text.Text);
-        if (item is ToolStarted tool && tool.Name == "run_in_terminal") { invoked = true; startedCall = tool.CallId; Console.WriteLine("SDK ToolStarted run_in_terminal " + tool.Detail); }
+        if (item is ToolStarted tool && tool.Name == "run_in_terminal") { startedCall = tool.CallId; Console.WriteLine("SDK ToolStarted run_in_terminal " + tool.Detail); }
         if (item is ApprovalRequest request) { approvedCall = request.CallId; await session.RespondAsync(new(request.Request, request.Description == command), timeout.Token); }
         if (item is ToolExecuting executing) executedCall = executing.CallId;
         if (item is ToolOutput output) { Console.WriteLine("SDK result " + output.Text); if (output.Text.Contains(secretMarker)) returned = true; }
@@ -53,7 +53,7 @@ try
     Console.WriteLine("Real Copilot produced assistant text (content omitted).");
     if (startedCall is null || approvedCall != startedCall || executedCall != startedCall)
         throw new Exception($"Approval and execution must name the started call. started={startedCall} approval={approvedCall} executing={executedCall}");
-    if (!invoked || !returned || proof.Calls != 1 || proof.Result is not { Status: TerminalExecutionStatus.Completed } result || !result.Output.Contains(secretMarker) || !result.Output.Contains(fixture) || !result.Output.Contains(pid.ToString()) || terminal.ProcessId != pid) throw new Exception("Actual tool proof missing. Calls=" + proof.Calls + " result=" + System.Text.Json.JsonSerializer.Serialize(proof.Result));
+    if (!returned || proof.Calls != 1 || proof.Result is not { Status: TerminalExecutionStatus.Completed } result || !result.Output.Contains(secretMarker) || !result.Output.Contains(fixture) || !result.Output.Contains(pid.ToString()) || terminal.ProcessId != pid) throw new Exception("Actual tool proof missing. Calls=" + proof.Calls + " result=" + System.Text.Json.JsonSerializer.Serialize(proof.Result));
     Console.WriteLine("Actual host tool result " + System.Text.Json.JsonSerializer.Serialize(proof.Result));
     Console.WriteLine($"Real Copilot custom tool invocation, shell-only variable/alias/cwd and unchanged ProcessId {pid} passed.");
     var stopTurn = Guid.NewGuid();

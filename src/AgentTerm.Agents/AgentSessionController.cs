@@ -125,8 +125,7 @@ public sealed class AgentSessionController(IAgentHarness harness, Func<IHostTerm
                     // Stop owns the turn until the provider settles it. A request that raced Stop is declined, not shown: hiding it alone would strand the provider's callback.
                     case ApprovalRequest { Request: var id } when _operation?.Stop is not null: await session.RespondAsync(new(id), _lifetime.Token); break;
                     case QuestionRequest { Request: var id } when _operation?.Stop is not null: await session.RespondAsync(new(id), _lifetime.Token); break;
-                    case ApprovalRequest approval: _requests.Enqueue(approval); UpdateRequestState(); break;
-                    case QuestionRequest question: _requests.Enqueue(question); UpdateRequestState(); break;
+                    case ApprovalRequest or QuestionRequest: _requests.Enqueue(item); UpdateRequestState(); break;
                     case TurnFailed failed: Timeline.Message(item.Turn, MessageRole.Failure, failed.Message); Finish(AgentState.Failed); break;
                     case TurnCompleted: Finish(AgentState.Idle); break;
                     case TurnInterrupted: RecordStopped(item.Turn); Finish(AgentState.Idle, WorkStatus.Cancelled); break;
@@ -196,19 +195,20 @@ public sealed class AgentSessionController(IAgentHarness harness, Func<IHostTerm
     }
     public Task InterruptAsync()
     {
-        if (_turn is not { } turn || _operation is not { } operation) return Task.CompletedTask;
+        if (_operation is not { } operation) return Task.CompletedTask;
         if (operation.Stop is { } pending) return pending.Task;
         var completion = operation.Stop = new(TaskCreationOptions.RunContinuationsAsynchronously);
         _ = CompleteStopAsync();
         return completion.Task;
         async Task CompleteStopAsync()
         {
-            try { await StopAsync(turn, operation); completion.TrySetResult(); }
+            try { await StopAsync(operation); completion.TrySetResult(); }
             catch (Exception ex) { completion.TrySetException(ex); }
         }
     }
-    private async Task StopAsync(Guid turn, TurnOperation operation)
+    private async Task StopAsync(TurnOperation operation)
     {
+        var turn = operation.Id;
         var starting = State == AgentState.Starting;
         State = AgentState.Interrupting; _requests.Clear(); RequestRevision++; Changed?.Invoke();
         if (starting)

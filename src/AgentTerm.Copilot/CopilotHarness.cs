@@ -65,7 +65,6 @@ public sealed class CopilotHarness : IAgentHarness
         Func<Task>? approvalContinuation = null) : IAgentSession
     {
         private readonly AgentEventMailbox _events = new();
-        internal (int Events, int Characters) PendingEvents => _events.Backlog;
         internal const int ReconciliationLimit = 1024;
         private readonly Dictionary<Guid, TaskCompletionSource<AgentResponse>> _requests = [];
         private readonly CancellationTokenSource _lifetime = new();
@@ -74,7 +73,6 @@ public sealed class CopilotHarness : IAgentHarness
         private Task? _dispose;
         private bool _unusable;
         private Turn? _active;
-        private Guid? _turn => _active?.Id;
         private sealed class Turn(Guid id, CancellationToken lifetime) : IDisposable
         {
             public Guid Id { get; } = id;
@@ -83,6 +81,7 @@ public sealed class CopilotHarness : IAgentHarness
             public Task? Stop;
             public string? Failure;
             public Dictionary<string, ResponseReconciliation> Messages { get; } = [];
+            public Dictionary<string, string> ToolNames { get; } = [];
             public int MessageIdCharacters;
             public void Dispose()
             {
@@ -94,7 +93,6 @@ public sealed class CopilotHarness : IAgentHarness
         private IHostTerminal? _terminal = terminal;
         private readonly HashSet<Task<TerminalExecutionResult>> _executions = [];
         private IDisposable? _subscription;
-        private readonly System.Collections.Concurrent.ConcurrentDictionary<string, string> _toolNames = new();
         public async Task OpenAsync(AgentOptions options, CancellationToken cancellationToken)
         {
             _terminal = options.Terminal;
@@ -153,7 +151,7 @@ public sealed class CopilotHarness : IAgentHarness
             Task<TerminalExecutionResult> execution;
             lock (_gate)
             {
-                if (_dispose is not null || _unusable || !ReferenceEquals(_active, owner) || owner.Stop is not null || owner.Cancellation.IsCancellationRequested)
+                if (!Admits(out var current) || !ReferenceEquals(current, owner))
                     return new(TerminalExecutionStatus.Denied);
                 execution = _terminal.ExecuteAsync(new(command), owner.Cancellation.Token);
                 _executions.Add(execution);
@@ -223,24 +221,24 @@ public sealed class CopilotHarness : IAgentHarness
         }
         private void OnEventCore(SessionEvent item)
         {
-            if (_turn is not { } turn) return;
+            if (_active is not { } owner) return;
+            var turn = owner.Id;
             // An overloaded stream must still observe idle so Stop can release native ownership.
             if (_unusable && item is not SessionIdleEvent) return;
             if (item is ToolExecutionStartEvent started)
             {
-                _toolNames[started.Data.ToolCallId] = started.Data.ToolName;
+                owner.ToolNames[started.Data.ToolCallId] = started.Data.ToolName;
                 Emit(CopilotToolPresentation.Start(turn, started.Data.ToolCallId, started.Data.ToolName, started.Data.Arguments));
                 return;
             }
             if (item is ToolExecutionCompleteEvent completed)
             {
-                _toolNames.TryRemove(completed.Data.ToolCallId, out var name);
+                owner.ToolNames.Remove(completed.Data.ToolCallId, out var name);
                 var presentation = CopilotToolPresentation.Complete(name ?? "", completed.Data.Result?.Content, completed.Data.Success);
                 Emit(new ToolOutput(turn, completed.Data.ToolCallId, presentation.Text));
                 Emit(new ToolCompleted(turn, completed.Data.ToolCallId, presentation.Status));
                 return;
             }
-            var owner = _active!;
             if (item is SessionErrorEvent error)
             {
                 owner.Failure ??= error.Data.Message;
@@ -270,19 +268,14 @@ public sealed class CopilotHarness : IAgentHarness
                 prior.Replace(content);
                 return;
             }
-            AgentEvent? normalized = item switch
-            {
-                SessionIdleEvent => owner.Failure is { } failure ? new TurnFailed(turn, failure) : owner.Stop is not null ? new TurnInterrupted(turn) : new TurnCompleted(turn),
-                _ => null,
-            };
-            if (normalized is TurnCompleted or TurnInterrupted or TurnFailed)
-            {
-                DeclineRequests();
-                _active = null;
-                owner.Idle.TrySetResult();
-                owner.Dispose();
-            }
-            if (normalized is not null) Emit(normalized);
+            if (item is not SessionIdleEvent) return;
+            AgentEvent result = owner.Failure is { } failure ? new TurnFailed(turn, failure)
+                : owner.Stop is not null ? new TurnInterrupted(turn) : new TurnCompleted(turn);
+            DeclineRequests();
+            _active = null;
+            owner.Idle.TrySetResult();
+            owner.Dispose();
+            Emit(result);
         }
         public IAsyncEnumerable<AgentEvent> Events(CancellationToken cancellationToken = default) => _events.ReadAllAsync(cancellationToken);
         public async Task SubmitAsync(AgentPrompt prompt, CancellationToken cancellationToken = default)
@@ -293,7 +286,6 @@ public sealed class CopilotHarness : IAgentHarness
                 if (_unusable) throw new InvalidOperationException("Reopen the unusable Copilot session.");
                 if (_active is not null) throw new InvalidOperationException("A native turn is still active.");
                 _active = new(prompt.Turn, _lifetime.Token);
-                _toolNames.Clear();
             }
             try
             {
