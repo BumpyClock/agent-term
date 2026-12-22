@@ -82,7 +82,7 @@ internal static class WindowPlacementPolicy
     {
         var area = display.WorkArea;
         var step = (int)Math.Round(CascadeStep * display.Scale);
-        // One try per window is enough to pass them all. A window that fills the screen has nowhere to go and stays put.
+        // One try per window. A window with little or no room to move can still end on a taken spot, and it opens there.
         for (var i = 0; i < occupied.Count && occupied.Any(other => other.X == bounds.X && other.Y == bounds.Y); i++)
         {
             var next = bounds with { X = bounds.X + step, Y = bounds.Y + step };
