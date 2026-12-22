@@ -2,8 +2,13 @@ using AgentTerm.Terminal;
 using AgentTerm.Agents;
 internal static class SmartPromptChecks
 {
+    [System.Runtime.InteropServices.DllImport("kernel32.dll")]
+    private static extern bool SetConsoleCtrlHandler(nint handler, bool add);
+
     public static async Task RunAsync()
     {
+        // Ignore Ctrl+C as some launchers do. The cancellation checks below prove that shells do not inherit it.
+        SetConsoleCtrlHandler(0, true);
         await using var session = new TerminalSession(100, 35); session.Start();
         async Task Wait(Func<bool> condition) { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25)); while (!condition()) await Task.Delay(25, timeout.Token); }
         await Wait(() => session.PromptState == ShellPromptState.Ready);

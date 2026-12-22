@@ -64,6 +64,8 @@ public sealed partial class ConPtyConnection : IAsyncDisposable
                 var startup = new StartupInfoEx { StartupInfo = new StartupInfo { cb = Marshal.SizeOf<StartupInfoEx>(), flags = 0x100 }, AttributeList = attributes };
                 var command = $"\"{executable}\" {arguments}\0".ToCharArray();
                 environment = CreateChildEnvironment();
+                // A program that ignores Ctrl+C passes that on to the processes it starts. Do not let the shell inherit it.
+                Check(Native.SetConsoleCtrlHandler(IntPtr.Zero, false));
                 Check(Native.CreateProcess(null, command, IntPtr.Zero, IntPtr.Zero, false, 0x00080400, environment, workingDirectory, ref startup, out var info));
                 process = info.Process;
                 ProcessId = checked((int)info.ProcessId);
@@ -330,6 +332,7 @@ public sealed partial class ConPtyConnection : IAsyncDisposable
         [LibraryImport("kernel32.dll")] public static partial void DeleteProcThreadAttributeList(IntPtr list);
         [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "GetEnvironmentStringsW")] public static partial IntPtr GetEnvironmentStrings();
         [LibraryImport("kernel32.dll", EntryPoint = "FreeEnvironmentStringsW")][return: MarshalAs(UnmanagedType.Bool)] public static partial bool FreeEnvironmentStrings(IntPtr environment);
+        [LibraryImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static partial bool SetConsoleCtrlHandler(IntPtr handler, [MarshalAs(UnmanagedType.Bool)] bool add);
         [LibraryImport("kernel32.dll", SetLastError = true, EntryPoint = "CreateProcessW", StringMarshalling = StringMarshalling.Utf16)][return: MarshalAs(UnmanagedType.Bool)] public static partial bool CreateProcess(string? application, char[] command, IntPtr processAttributes, IntPtr threadAttributes, [MarshalAs(UnmanagedType.Bool)] bool inheritHandles, uint flags, IntPtr environment, string? directory, ref StartupInfoEx startup, out ProcessInformation process);
         [LibraryImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static partial bool ReadFile(IntPtr handle, [Out] byte[] buffer, int count, out int read, IntPtr overlapped);
         [LibraryImport("kernel32.dll", SetLastError = true)][return: MarshalAs(UnmanagedType.Bool)] public static unsafe partial bool WriteFile(IntPtr handle, byte* buffer, int count, out int written, IntPtr overlapped);
