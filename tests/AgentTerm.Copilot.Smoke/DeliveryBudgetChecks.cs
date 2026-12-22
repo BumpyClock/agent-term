@@ -50,6 +50,7 @@ internal static class DeliveryBudgetChecks
         await using (var session = new CopilotHarness.Session(null, (_, _) => Task.CompletedTask))
         {
             await session.SubmitAsync(new(turn, "Unicode"));
+            session.OnEvent(Final("final only", "one"));
             session.OnEvent(Delta("a\ud83e"));
             session.OnEvent(Delta("\udd89"));
             session.OnEvent(Final("a🦉 tail"));
@@ -59,7 +60,7 @@ internal static class DeliveryBudgetChecks
             await using var events = session.Events(timeout.Token).GetAsyncEnumerator();
             var output = new StringBuilder();
             while (await events.MoveNextAsync() && events.Current is TextDelta text) output.Append(text.Text);
-            Check(output.ToString() == "a🦉 tail\n[Final response differs from streamed text]\nrevised 🦉", "Reconciliation preserves split surrogates, suffixes, repeated finals and differing finals.");
+            Check(output.ToString() == "final onlya🦉 tail\n[Final response differs from streamed text]\nrevised 🦉", "Reconciliation preserves a separate final-only message, split surrogates, suffixes, repeated finals and differing finals.");
             Check(events.Current is TurnCompleted, "Reconciliation preserves idle completion.");
         }
 

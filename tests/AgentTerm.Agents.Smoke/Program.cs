@@ -161,7 +161,11 @@ sealed class FakeSession : IAgentSession
     public TaskCompletionSource? DisposeRelease;
     public TaskCompletionSource? StopRelease;
     public int InterruptCalls;
-    private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>(); public Guid Turn; public AgentResponse? Response; public bool Disposed;
+    private readonly Channel<AgentEvent> _events = Channel.CreateUnbounded<AgentEvent>();
+    public Guid Turn;
+    public bool Disposed;
+    public List<AgentResponse> Responses { get; } = [];
+    public AgentResponse? Response => Responses.LastOrDefault();
     public void Emit(AgentEvent item) => _events.Writer.TryWrite(item);
     public void Fail(Exception error) => _events.Writer.TryComplete(error);
     public IAsyncEnumerable<AgentEvent> Events(CancellationToken cancellationToken = default) => _events.Reader.ReadAllAsync(cancellationToken);
@@ -173,13 +177,13 @@ sealed class FakeSession : IAgentSession
     public Task RespondAsync(AgentResponse response, CancellationToken cancellationToken = default)
     {
         if (FailResponse) throw new IOException("Fixture response transport failed.");
-        Response = response;
+        Responses.Add(response);
         return Task.CompletedTask;
     }
     public async Task InterruptAsync(Guid turn, CancellationToken cancellationToken = default)
     {
         InterruptCalls++;
-        if (StopRelease is not null) { await StopRelease.Task; throw new IOException("Old interruption failed."); }
+        if (StopRelease is not null) { await StopRelease.Task; return; }
         Emit(new TurnInterrupted(turn));
     }
     public async ValueTask DisposeAsync()

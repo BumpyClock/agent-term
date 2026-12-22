@@ -69,21 +69,6 @@ static class LifecycleChecks
             try { await session.SubmitAsync(new(Guid.NewGuid(), "unusable")); } catch (InvalidOperationException) { rejected = true; }
             Check(rejected, "Late idle cannot revive a timed-out session.");
         }
-        await using (var session = new CopilotHarness.Session(null, (_, _) => Task.CompletedTask))
-        {
-            var turn = Guid.NewGuid();
-            await session.SubmitAsync(new(turn, "fixture"));
-            session.OnEvent(new AssistantMessageEvent { Data = new() { MessageId = "one", Content = "final only" } });
-            session.OnEvent(new AssistantMessageDeltaEvent { Data = new() { MessageId = "two", DeltaContent = "stream" } });
-            session.OnEvent(new AssistantMessageEvent { Data = new() { MessageId = "two", Content = "stream tail" } });
-            session.OnEvent(new AssistantMessageEvent { Data = new() { MessageId = "two", Content = "corrected final" } });
-            session.OnEvent(Idle());
-            await using var events = session.Events(timeout.Token).GetAsyncEnumerator();
-            var text = "";
-            while (await events.MoveNextAsync() && events.Current is TextDelta delta) text += delta.Text;
-            Check(text == "final onlystream tail\n[Final response differs from streamed text]\ncorrected final", "Coalesced delivery preserves final-only text, suffix reconciliation, and labeled correction exactly.");
-            Check(events.Current is TurnCompleted, "Native idle completes the turn without duplicating content.");
-        }
         Console.WriteLine("Copilot native error/idle, concurrent Stop and bounded drain checks passed.");
     }
     private static async Task CallbackOwnershipAsync()

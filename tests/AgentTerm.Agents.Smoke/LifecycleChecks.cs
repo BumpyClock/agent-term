@@ -40,7 +40,7 @@ static class LifecycleChecks
             second.Emit(new TurnInterrupted(second.Turn));
             await wait(() => controller.CanSubmit);
             await controller.SubmitAsync("after stop", location);
-            second.StopRelease.SetResult();
+            second.StopRelease.SetException(new IOException("Old interruption failed."));
             await Task.WhenAll(stop, repeated);
             Check(!second.Disposed && controller.State == AgentState.Running, "Late Stop failure must not dispose or finish the new turn.");
             second.Emit(new TurnCompleted(second.Turn));
@@ -105,13 +105,14 @@ static class LifecycleChecks
             harness.OpenFailure = null;
             Check(await controller.SubmitAsync("retry after login", location) && harness.OpenCalls == 2, "A failed open leaves retry available.");
         }
-        var late = new DeclineHarness();
+        var late = new FakeHarness();
         await using (var controller = new AgentSessionController(late))
         {
             var states = new List<(AgentState State, bool Request)>();
             controller.Changed += () => states.Add((controller.State, controller.Request is not null));
             await controller.SubmitAsync("stop me", location);
             var session = late.Session;
+            session.StopRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
             var stop = controller.InterruptAsync();
             Check(controller.State == AgentState.Interrupting, "Stop publishes Interrupting before the provider drains.");
             var approval = Guid.NewGuid();
@@ -136,26 +137,6 @@ static class LifecycleChecks
         }
         Console.WriteLine("Controller lifecycle and UI-context checks passed.");
         Console.WriteLine("Submission startup calls: discovery 0, open 1; availability failure and retry preserved.");
-    }
-    private sealed class DeclineHarness : IAgentHarness
-    {
-        public DeclineSession Session { get; } = new();
-        public Task<HarnessDescription> DescribeAsync(AgentLocation location, CancellationToken cancellationToken = default) => Task.FromResult(new HarnessDescription(true, "fixture", []));
-        public Task<IAgentSession> OpenAsync(AgentOptions options, CancellationToken cancellationToken = default) => Task.FromResult<IAgentSession>(Session);
-    }
-    /// <summary>Holds native Stop open like a provider draining a turn, and records every response it receives.</summary>
-    private sealed class DeclineSession : IAgentSession
-    {
-        private readonly System.Threading.Channels.Channel<AgentEvent> _events = System.Threading.Channels.Channel.CreateUnbounded<AgentEvent>();
-        public Guid Turn;
-        public TaskCompletionSource StopRelease { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public List<AgentResponse> Responses { get; } = [];
-        public void Emit(AgentEvent item) => _events.Writer.TryWrite(item);
-        public IAsyncEnumerable<AgentEvent> Events(CancellationToken cancellationToken = default) => _events.Reader.ReadAllAsync(cancellationToken);
-        public Task SubmitAsync(AgentPrompt prompt, CancellationToken cancellationToken = default) { Turn = prompt.Turn; return Task.CompletedTask; }
-        public Task RespondAsync(AgentResponse response, CancellationToken cancellationToken = default) { lock (Responses) Responses.Add(response); return Task.CompletedTask; }
-        public Task InterruptAsync(Guid turn, CancellationToken cancellationToken = default) => StopRelease.Task;
-        public ValueTask DisposeAsync() { _events.Writer.TryComplete(); return ValueTask.CompletedTask; }
     }
     private sealed class Terminal : IHostTerminal
     {

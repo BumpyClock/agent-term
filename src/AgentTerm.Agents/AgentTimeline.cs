@@ -98,24 +98,28 @@ public sealed class AgentTimeline
     internal static string Bound(string text) => text.Length <= TextLimit ? text : Omission + text[^(TextLimit - Omission.Length)..];
     public void Message(Guid turn, MessageRole role, string text)
     {
+        var prefix = _blankPrefix;
+        _blankPrefix = null;
         if (role == MessageRole.Assistant)
         {
-            if (_blankPrefix is { } prefix && prefix.Turn == turn) text = prefix.Text + text;
-            _blankPrefix = null;
-            if (string.IsNullOrWhiteSpace(text) && !(_entries.LastOrDefault() is TimelineMessage { Role: MessageRole.Assistant } previous && previous.Turn == turn))
+            if (prefix is { } blank && blank.Turn == turn) text = blank.Text + text;
+            if (_entries.LastOrDefault() is TimelineMessage last && last.Turn == turn && last.Role == role)
+            {
+                last.Append(text);
+                return;
+            }
+            if (string.IsNullOrWhiteSpace(text))
             {
                 _blankPrefix = (turn, text.Length <= TextLimit ? text : text[^TextLimit..]);
                 return;
             }
         }
-        else _blankPrefix = null;
-        if (role == MessageRole.Assistant && _entries.LastOrDefault() is TimelineMessage last && last.Turn == turn && last.Role == role) last.Append(text);
-        else if (role != MessageRole.Assistant || !string.IsNullOrWhiteSpace(text)) Add(new TimelineMessage(turn, role, text));
+        Add(new TimelineMessage(turn, role, text));
     }
     private void Add(TimelineEntry entry)
     {
         _entries.Add(entry);
-        while (_entries.Count > EntryLimit || _entries.OfType<TimelineWorkGroup>().Sum(g => g.Tools.Count) > 256) { _entries.RemoveAt(0); HasTrimmed = true; }
+        if (_entries.Count > EntryLimit) { _entries.RemoveAt(0); HasTrimmed = true; }
     }
     public void Apply(AgentEvent item)
     {
