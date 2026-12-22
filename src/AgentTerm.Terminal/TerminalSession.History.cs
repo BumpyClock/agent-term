@@ -243,12 +243,6 @@ public sealed partial class TerminalSession
         }
     }
 
-    private void ThrowIfClosed() => ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
-
-    private void HistoryActivity()
-    {
-        ScheduleHistoryCompression();
-    }
     private void ScheduleHistoryCompression()
     {
         if (_disposeTask is not null) return;

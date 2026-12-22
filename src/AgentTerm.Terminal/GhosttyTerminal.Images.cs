@@ -158,7 +158,7 @@ public sealed partial class GhosttyTerminal
             var image = StoredImage(graphics, id, generation);
             if (image == IntPtr.Zero) continue;
             var result = ImageNative.ghostty_kitty_graphics_image_get_multi(image, 4, imageKeys, imageValues, null);
-            if (result == -4) continue; // Pixels still arriving. The storage generation changes when they land.
+            if (result == NativeResult.NoValue) continue; // Pixels still arriving. The storage generation changes when they land.
             ThrowIfFailed(result, "Could not read image pixels.");
             var channels = format switch { 0 => 3, 1 => 4, 3 => 2, 4 => 1, _ => 0 };
             if (channels == 0 || width == 0 || height == 0 || (ulong)width * height > (ulong)Array.MaxLength / 4 ||
@@ -342,7 +342,7 @@ public sealed partial class GhosttyTerminal
     private static unsafe void ImageGet(IntPtr iterator, int key, void* value)
     {
         var result = ImageNative.ghostty_render_state_image_get(iterator, key, value);
-        if (result != -4) ThrowIfFailed(result, "Could not read an image placement.");
+        if (result != NativeResult.NoValue) ThrowIfFailed(result, "Could not read an image placement.");
     }
 
     private void EnsureImageIterator()

@@ -28,11 +28,14 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         public bool InteractiveInput;
     }
     private OwnedCommand? _owned;
+    private bool InputBlocked => _owned is { InteractiveInput: false } || ReservationPending || _restoringDraft;
     public bool AgentOwnsTerminal { get { using (_gate.Enter()) return _owned is not null || ReservationPending || _restoringDraft; } }
     public void AllowAgentInteractiveInput() { using (_gate.Enter()) { if (_owned is not null) _owned.InteractiveInput = true; } }
     private bool _started;
     private Task? _stopTask;
     private Task? _disposeTask;
+
+    private void ThrowIfClosed() => ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
 
     public TerminalSession(ushort columns = 80, ushort rows = 24, ShellProfile? profile = null)
     {
@@ -46,7 +49,6 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         _prompt.PromptStarted += _programStatus.EndCommand;
         _prompt.PromptStarted += _progress.Reset;
         _prompt.PromptStarted += ClearTitle;
-        _prompt.Marker += message => _owned?.Capture.Marker(message);
         _columns = columns;
         _connection = new ConPtyConnection(columns, rows);
         _terminal = new GhosttyTerminal(columns, rows);
@@ -115,7 +117,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         var launch = _profile.ForSplit(directory);
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             if (_started) throw new InvalidOperationException("This session has already started.");
             // The shell starts here, so report it before the first prompt does.
             if (launch != _profile) _workingDirectory = directory;
@@ -140,8 +142,8 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
-            if (_owned is { InteractiveInput: false } || ReservationPending || _restoringDraft) return;
+            ThrowIfClosed();
+            if (InputBlocked) return;
             var bytes = Encoding.UTF8.GetBytes(text);
             if (bytes.Length != 0) PrepareInput();
             _connection.Send(bytes);
@@ -194,7 +196,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             if (_owned is not null || _mailboxPending is not null || _prompt.State != ShellPromptState.Ready) return null;
             _terminal.ScrollToBottom();
             if (_terminal.IsAlternateScreen) return null;
@@ -271,7 +273,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             return _terminal.ReadText();
         }
     }
@@ -284,6 +286,9 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         return _workingDirectory;
     }
 
+    private bool IsCurrentFrame(TerminalFrame frame) =>
+        _terminal.ContentVersion == frame.ContentVersion && _terminal.ReadPresentedViewport() == frame.Viewport;
+
     public TerminalFrame ReadFrame()
     {
         lock (_renderGate)
@@ -291,7 +296,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
             GhosttyTerminal.FrameCapture capture;
             using (_gate.Enter())
             {
-                ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+                ThrowIfClosed();
                 ScheduleSearchHighlights();
                 capture = _terminal.BeginFrameWithPreparedSearch();
             }
@@ -299,13 +304,18 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         }
     }
 
-    public void SendKey(uint virtualKey, TerminalModifiers modifiers, TerminalKeyAction action, string? text = null)
+    public void SendKey(uint virtualKey, TerminalModifiers modifiers, TerminalKeyAction action, string? text = null) =>
+        SendPhysicalKey(virtualKey, modifiers, action, text, 0, false, TerminalModifiers.None, null);
+
+    public void SendPhysicalKey(uint virtualKey, TerminalModifiers modifiers, TerminalKeyAction action,
+        string? text, uint scanCode, bool extended, TerminalModifiers consumedModifiers, uint? layoutCodepoint)
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
-            if (_owned is { InteractiveInput: false } || ReservationPending || _restoringDraft) return;
-            var bytes = _terminal.EncodeKey(virtualKey, modifiers, action, text);
+            ThrowIfClosed();
+            if (InputBlocked) return;
+            var bytes = _terminal.EncodeKey(virtualKey, modifiers, action, text, scanCode, extended,
+                consumedModifiers, layoutCodepoint);
             if (bytes.Length != 0 && action != TerminalKeyAction.Release &&
                 virtualKey is not (0x10 or 0x11 or 0x12 or 0x5B or 0x5C or >= 0xA0 and <= 0xA5)) PrepareInput();
             _connection.Send(bytes);
@@ -318,7 +328,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         {
             using (_gate.Enter())
             {
-                ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+                ThrowIfClosed();
                 return _terminal.HasSelection();
             }
         }
@@ -330,7 +340,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         {
             using (_gate.Enter())
             {
-                ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+                ThrowIfClosed();
                 return _terminal.IsMouseTrackingEnabled;
             }
         }
@@ -341,8 +351,8 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
-            if (_owned is { InteractiveInput: false } || ReservationPending || _restoringDraft) return true;
+            ThrowIfClosed();
+            if (InputBlocked) return true;
             if ((mouse.Modifiers & TerminalModifiers.Shift) != 0 || !_terminal.IsMouseTrackingEnabled) return false;
             var viewport = displayed?.Viewport ?? _terminal.ReadPresentedViewport();
             var activeTop = displayed?.ActiveScreenOffset ?? _terminal.ActiveTop;
@@ -363,8 +373,8 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
-            if (_owned is { InteractiveInput: false } || ReservationPending || _restoringDraft) return;
+            ThrowIfClosed();
+            if (InputBlocked) return;
             var bytes = _terminal.EncodeClipboardPaste(text);
             if (bytes.Length != 0) PrepareInput();
             _connection.Send(bytes);
@@ -375,7 +385,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             _connection.SendReply(_terminal.EncodeFocus(focused));
         }
     }
@@ -389,10 +399,10 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         bool stopped, widthChanged;
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             _terminal.Resize(columns, rows, cellWidthPx, cellHeightPx);
             DrainHostResponses();
-            HistoryActivity();
+            ScheduleHistoryCompression();
             stopped = _stopTask is not null;
             widthChanged = columns != _columns;
             _columns = columns;
@@ -481,7 +491,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             return _terminal.ReadSelectionText();
         }
     }
@@ -490,7 +500,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             change();
             ScheduleHistoryCompression();
         }
@@ -522,7 +532,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         TerminalProtocolEvent[]? events;
         using (_gate.Enter())
         {
-            HistoryActivity();
+            ScheduleHistoryCompression();
             if (_mailboxPending is { } pending && !_restoringDraft && _prompt.State == ShellPromptState.Ready && _prompt.ReadyCommandId == pending)
             {
                 _restoringDraft = true;

@@ -15,9 +15,7 @@ public sealed partial class TerminalSession
         lock (_renderGate) using (_gate.Enter())
         {
             ThrowIfClosed();
-            if ((uint)column >= frame.Columns || (uint)row >= frame.Rows ||
-                _terminal.ContentVersion != frame.ContentVersion || _terminal.ReadPresentedViewport() != frame.Viewport)
-                return false;
+            if ((uint)column >= frame.Columns || (uint)row >= frame.Rows || !IsCurrentFrame(frame)) return false;
             var selected = _terminal.SelectCommandOutput(frame.Viewport.Offset + row, column);
             if (selected) ScheduleHistoryCompression();
             return selected;
@@ -32,8 +30,7 @@ public sealed partial class TerminalSession
     public TerminalSelectionOutcome SelectFrameRange(TerminalFrame frame, int startColumn, int startRow, int endColumn, int endRow, TimeSpan wait) =>
         ChangeSelectionInOrder(wait, () =>
         {
-            if (_terminal.ContentVersion != frame.ContentVersion || _terminal.ReadPresentedViewport() != frame.Viewport)
-                return false;
+            if (!IsCurrentFrame(frame)) return false;
             _terminal.BeginSelection(startColumn, startRow);
             _terminal.ExtendSelection(endColumn, endRow);
             _terminal.EndSelection();

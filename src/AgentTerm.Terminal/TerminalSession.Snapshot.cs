@@ -7,7 +7,7 @@ public sealed partial class TerminalSession
     {
         lock (_renderGate) using (_gate.Enter())
         {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
+            ThrowIfClosed();
             return _terminal.ExportSnapshot();
         }
     }

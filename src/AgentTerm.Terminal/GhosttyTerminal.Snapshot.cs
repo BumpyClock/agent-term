@@ -19,7 +19,7 @@ public sealed partial class GhosttyTerminal
         ThrowIfDisposed();
         nuint length = 0;
         var result = SnapshotNative.ghostty_snapshot_encode_buf(_handle, null, 0, &length);
-        if (result != -3) ThrowIfFailed(result, "Could not measure terminal snapshot. Its unfinished sequence may exceed the continuation limit.");
+        if (result != NativeResult.OutOfSpace) ThrowIfFailed(result, "Could not measure terminal snapshot. Its unfinished sequence may exceed the continuation limit.");
         if (length == 0 || length > MaximumSnapshotBytes) throw new InvalidDataException("Terminal snapshot exceeds the 64 MiB archive limit.");
         var bytes = new byte[(int)length];
         fixed (byte* pointer = bytes)

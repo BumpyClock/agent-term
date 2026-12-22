@@ -110,7 +110,7 @@ public sealed partial class GhosttyTerminal
 
     private bool KittyPasteEventsEnabled()
     {
-        try { return IsInputModeEnabled((InputNative.DecMode)5522); }
+        try { return ReadMode(5522); }
         catch (InvalidOperationException) { return false; }
     }
 

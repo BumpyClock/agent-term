@@ -34,7 +34,7 @@ public sealed partial class GhosttyTerminal
         ThrowIfDisposed();
         if (anchor.Handle is null) return null;
         var result = ScrollNative.ghostty_tracked_grid_ref_point(anchor.Handle, 2, out var point);
-        if (result == -4) { ReleaseAnchor(anchor); return null; }
+        if (result == NativeResult.NoValue) { ReleaseAnchor(anchor); return null; }
         ThrowIfFailed(result, "Could not read terminal anchor.");
         // History rows always sit above the shell cursor. An anchor below it survived an in-place clear.
         var viewport = ReadPresentedViewport();

@@ -20,14 +20,12 @@ public sealed class TerminalEffects
     public const int MaxBellCount = 1000;
     public static readonly TimeSpan PasteGrantLifetime = TimeSpan.FromSeconds(30);
 
-    private sealed record PendingWrite(string? Text, string Program);
-
     private static readonly UTF8Encoding StrictUtf8 = new(false, true);
     private static readonly string[] TextMimes = ["text/plain"];
 
     private readonly object _gate = new();
     private readonly List<TerminalEffect> _pending = [];
-    private readonly Dictionary<long, PendingWrite> _writes = [];
+    private readonly Dictionary<long, string?> _writes = [];
     private readonly Func<long> _clock;
     private volatile TerminalEffectOptions _options = TerminalEffectOptions.Default;
     private volatile ITerminalClipboard? _clipboard;
@@ -117,8 +115,8 @@ public sealed class TerminalEffects
         if (!Enum.IsDefined(state)) return;
         percent = state switch
         {
-            TerminalProgressState.Set => Math.Clamp(percent < 0 ? 0 : percent, 0, 100),
-            TerminalProgressState.Error or TerminalProgressState.Pause => percent < 0 ? -1 : Math.Min(percent, 100),
+            TerminalProgressState.Set => Math.Clamp(percent, 0, 100),
+            TerminalProgressState.Error or TerminalProgressState.Pause => Math.Clamp(percent, -1, 100),
             _ => 0,
         };
         lock (_gate)
@@ -193,7 +191,7 @@ public sealed class TerminalEffects
                     _pending.RemoveAll(effect => effect is ClipboardEffect { RequestId: var request } && request == oldest);
                 }
                 id = ++_nextRequest;
-                _writes[id] = new(text, program);
+                _writes[id] = text;
             }
             AddClipboard(new ClipboardEffect(ClipboardNoticeKind.WriteRequested, text?.Length ?? 0, program, id, Preview(text)));
             return new(ClipboardOutcome.Denied);
@@ -267,13 +265,13 @@ public sealed class TerminalEffects
     /// <summary>Completes a write the user was asked about. Runs on the caller's thread. A refusal discards the text.</summary>
     public ClipboardOutcome ResolveWrite(long requestId, bool allow)
     {
-        PendingWrite? pending;
+        string? text;
         lock (_gate)
         {
-            if (!_writes.Remove(requestId, out pending)) return ClipboardOutcome.Unsupported;
+            if (!_writes.Remove(requestId, out text)) return ClipboardOutcome.Unsupported;
             _pending.RemoveAll(effect => effect is ClipboardEffect { RequestId: var request } && request == requestId);
         }
-        return allow ? Write(pending.Text) : ClipboardOutcome.Denied;
+        return allow ? Write(text) : ClipboardOutcome.Denied;
     }
 
     /// <summary>Remembers the text a user just pasted so a Kitty paste event's follow-up read is answered from it.</summary>

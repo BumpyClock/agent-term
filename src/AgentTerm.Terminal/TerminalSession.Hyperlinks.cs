@@ -15,8 +15,7 @@ public sealed partial class TerminalSession
         lock (_renderGate) using (_gate.Enter())
         {
             if (_disposeTask is not null) return null;
-            return _terminal.ContentVersion == displayed.ContentVersion && _terminal.ReadPresentedViewport() == displayed.Viewport
-                ? _terminal.ReadLink(column, row) : null;
+            return IsCurrentFrame(displayed) ? _terminal.ReadLink(column, row) : null;
         }
     }
 
