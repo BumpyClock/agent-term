@@ -2,6 +2,7 @@ using System.Text;
 using AgentTerm.Terminal;
 
 if (args.Contains("--taskbar-only")) { ProgressDetectorChecks.Run(); PreviewRowChecks.Run(); return; }
+if (args.Contains("--window-placement-only")) { WindowPlacementChecks.Run(); return; }
 if (args.Contains("--search-frame-only")) { SearchFrameChecks.Run(); return; }
 if (args.Contains("--image-capture-only")) { PngDecoderChecks.Run(); KittyImageChecks.Run(); return; }
 SmoothScrollChecks.Run();
@@ -175,6 +176,7 @@ MouseChecks.Run();
 HyperlinkChecks.Run();
 ScrollbackChecks.Run();
 PreferencesChecks.Run();
+WindowPlacementChecks.Run();
 TabPositionChecks.Run();
 GitHubChecks.Run();
 await PaneStatusChecks.RunAsync();
