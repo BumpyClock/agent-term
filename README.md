@@ -89,6 +89,8 @@ Ctrl+Shift+E is reserved by the window in both tab positions and is not sent to 
 
 ## Pane directory and Git status
 
+Splitting a pane starts an independent shell in the filesystem directory that pane currently reports. If the directory is unknown or unavailable, the split uses the profile's starting directory. New tabs, restarted sessions, and splits opened with a different profile keep their own defaults.
+
 Each pane's existing top row groups its shell, last shell-reported filesystem directory, and Git status on the left. Split and close controls stay on the right. Windows home paths shorten to `~`. Git repositories add the branch, local upstream ahead/behind counts, tracked-line additions and deletions, and indicators for staged (`●`), unstaged (`±`), untracked (`?`), and conflicted (`!`) changes. Narrow panes hide counts first, then the branch. Hover the header for the full path and Git summary. No bottom row is added.
 
 In narrow panes, split and close controls fold into a **Pane actions** menu. The agent task and **Type into command** buttons shrink to named icons. Shell integration status becomes an information icon with its full explanation in its tooltip and accessible name.
@@ -99,7 +101,7 @@ Recognized direct interactive PowerShell launches install a session-only prompt 
 
 Git 2.45 or newer must be on `PATH`. Queries run asynchronously at most once every five seconds per visible, running pane. Hidden tabs and stopped panes do not poll. Directory changes cancel obsolete queries and clear old repository content immediately. Queries share a five-second deadline and bounded output. They do not fetch or change repositories, invoke external diff/text-conversion helpers, bypass repository ownership checks, or refresh the index on disk. Missing or older Git and failed queries leave Git content empty; the header tooltip names unavailable or failed queries.
 
-WSL launch commands are unchanged. A WSL shell must already emit OSC 7 file URLs for directory reporting; automatic Bash/Zsh hook installation is not included. Accepted WSL reports retain the named distribution and Git runs inside it, with a Linux-side timeout. Remote-host URLs and unsupported reports clear context rather than querying Windows Git against a remote path. WSL execution has not been verified live.
+WSL splits use `--cd` within the same distribution when the shell reports its directory through OSC 7 and Windows can access it through `\\wsl.localhost`. Otherwise they start in `~`. Agent Term does not install Bash or Zsh hooks. Accepted WSL reports retain the named distribution and Git runs inside it, with a Linux-side timeout. Remote-host URLs and unsupported reports clear context. WSL execution has not been verified live.
 
 ## GitHub dashboard
 

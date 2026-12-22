@@ -108,18 +108,23 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         }
     }
 
-    public void Start()
+    public void Start() => Start(null);
+
+    public void Start(ShellDirectory? directory)
     {
+        var launch = _profile.ForSplit(directory);
         using (_gate.Enter())
         {
             ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
             if (_started) throw new InvalidOperationException("This session has already started.");
+            // The shell starts here, so report it before the first prompt does.
+            if (launch != _profile) _workingDirectory = directory;
             try
             {
                 if (ShellIntegration.SupportsIntegration(_profile))
                     _commandMailbox = new FileStream(_commandPath, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.Read,
                         4096, FileOptions.DeleteOnClose);
-                _connection.Start(_profile.Executable, ShellIntegration.Arguments(_profile, _promptToken, _commandPath), _profile.StartingDirectory);
+                _connection.Start(launch.Executable, ShellIntegration.Arguments(launch, _promptToken, _commandPath), launch.StartingDirectory);
             }
             catch (Exception error)
             {
@@ -271,13 +276,12 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         }
     }
 
+    private volatile ShellDirectory? _workingDirectory;
+
     public ShellDirectory? ReadWorkingDirectory()
     {
-        using (_gate.Enter())
-        {
-            ObjectDisposedException.ThrowIf(_disposeTask is not null, this);
-            return ShellDirectory.FromReport(_terminal.ReadWorkingDirectory(), _profile);
-        }
+        ThrowIfClosed();
+        return _workingDirectory;
     }
 
     public TerminalFrame ReadFrame()
@@ -536,7 +540,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
                 _owned = null;
                 owned.Completion.TrySetResult(new(owned.Interrupted ? TerminalExecutionStatus.Interrupted : TerminalExecutionStatus.Completed,
                     owned.Capture.Text, _prompt.LastCommandSucceeded, _prompt.LastExitCode,
-                    ShellDirectory.FromReport(_terminal.ReadWorkingDirectory(), _profile)?.Path, owned.Capture.Truncated));
+                    _workingDirectory?.Path, owned.Capture.Truncated));
             }
             events = TakeProtocolDispatch();
         }

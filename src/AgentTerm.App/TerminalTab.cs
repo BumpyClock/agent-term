@@ -204,7 +204,9 @@ internal sealed class TerminalTab : UserControl, IAsyncDisposable
         _motion.FinishAll();
         var old = _active;
         var branch = new Grid();
-        var next = CreatePane(profile ?? old.Page.Profile);
+        profile ??= old.Page.Profile;
+        var directory = profile.Id == old.Page.Profile.Id ? old.Page.WorkingDirectory : null;
+        var next = CreatePane(profile, directory);
         var splitter = new PaneDivider(sideBySide, _splitterStyle);
         if (sideBySide)
         {
@@ -403,9 +405,9 @@ internal sealed class TerminalTab : UserControl, IAsyncDisposable
         FocusActivePane();
     }
 
-    private Pane CreatePane(ShellProfile profile)
+    private Pane CreatePane(ShellProfile profile, ShellDirectory? directory = null)
     {
-        var page = new MainPage(profile);
+        var page = new MainPage(profile, directory);
         page.SetActive(_visible);
         var view = new TerminalPane(page);
         view.SetActive(_visible);

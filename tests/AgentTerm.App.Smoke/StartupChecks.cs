@@ -141,14 +141,20 @@ internal static partial class StartupChecks
 
                 var active = (TerminalTab)((TabViewItem)tabs.SelectedItem).Content;
                 var originalPage = active.ActivePage;
+                var directory = Environment.GetFolderPath(Environment.SpecialFolder.Windows);
+                Field<TerminalSession>(originalPage, "_session").Send($"cd /d \"{directory}\"\r");
+                await WaitAsync(() => IsIn(originalPage, directory), "source pane directory change");
                 active.Split(sideBySide: true);
+                var splitPage = active.ActivePage;
                 await WaitAsync(() => active.CanSplit(sideBySide: false), "second split layout");
                 active.Split(sideBySide: false);
+                if (!IsIn(active.ActivePage, directory)) throw new Exception("Splitting a pane before its first prompt lost the directory.");
                 await WaitAsync(() => active.PaneCount == 3, "rapid split pane creation");
                 await AssertOutputAsync(active, report, "rapid split pane");
                 await active.CloseActivePaneAsync();
                 await WaitAsync(() => active.PaneCount == 2, "rapid split pane close");
                 await AssertOutputAsync(active, report, "split pane");
+                await WaitAsync(() => IsIn(splitPage, directory), "split inheriting the source directory");
                 var originalSurface = (TerminalSurface)originalPage.FindName("Terminal");
                 await WaitAsync(() => originalSurface.IsLoaded && originalSurface.PresentedFrame is { } frame &&
                     ReferenceEquals(frame, Field<TerminalFrame?>(originalPage, "_presentedFrame")),
@@ -160,6 +166,13 @@ internal static partial class StartupChecks
                 await active.CloseActivePaneAsync();
                 await AssertOutputAsync(active, report, "surviving pane");
                 report.Add("PASS rapid tab creation, switching, split and pane close.");
+
+                var powershell = ShellProfile.DiscoverBuiltIn().First(p => p.Id is "pwsh" or "powershell") with { Arguments = "-NoLogo -NoProfile" };
+                active.SplitDuplicate(powershell);
+                await WaitAsync(() => IsIn(active.ActivePage, powershell.StartingDirectory),
+                    "a different shell keeping its own starting directory");
+                await active.CloseActivePaneAsync();
+                report.Add("PASS same-profile splits inherit the current directory and different profiles keep their defaults.");
 
                 var root = (FrameworkElement)window.Content;
                 var avatar = (FrameworkElement)root.FindName("GitHubButton");
@@ -202,6 +215,9 @@ internal static partial class StartupChecks
 
     [DllImport("user32.dll", EntryPoint = "SendMessageW")]
     private static extern nint SendPreviewMessage(nint window, uint message, nuint wParam, nint lParam);
+
+    private static bool IsIn(MainPage page, string directory) =>
+        string.Equals(page.WorkingDirectory?.Path, directory, StringComparison.OrdinalIgnoreCase);
 
     private static async Task AssertTaskbarAsync(MainWindow window, TabView tabs, MainPage hidden, MainPage selected, List<string> report)
     {
