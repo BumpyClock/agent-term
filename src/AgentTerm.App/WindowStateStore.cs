@@ -38,12 +38,20 @@ internal sealed class WindowStateStore(string path)
     /// <summary>Losing window state is harmless, so a failed write is dropped and the next change tries again.</summary>
     public void Save(SavedWindow window)
     {
+        // Another copy can save at the same moment, so each save stages its own file.
+        var temporaryPath = path + Guid.NewGuid().ToString("B") + ".tmp";
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var temporaryPath = path + ".tmp";
-            File.WriteAllText(temporaryPath, JsonSerializer.Serialize(new State(CurrentVersion, window)));
-            File.Move(temporaryPath, path, overwrite: true);
+            try
+            {
+                File.WriteAllText(temporaryPath, JsonSerializer.Serialize(new State(CurrentVersion, window)));
+                File.Move(temporaryPath, path, overwrite: true);
+            }
+            finally
+            {
+                File.Delete(temporaryPath);
+            }
         }
         catch (Exception exception) when (exception is IOException or UnauthorizedAccessException)
         {

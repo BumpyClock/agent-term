@@ -77,6 +77,12 @@ internal static class WindowPlacementChecks
             new WindowStateStore(path).Save(window with { X = 9 });
             store.Save(window);
             Assert(store.Load() == window, "The last copy to save should win, even with bounds it saved before.");
+            using (new FileStream(path + ".tmp", FileMode.Create, FileAccess.Write, FileShare.None))
+            {
+                store.Save(window with { X = 7 });
+                Assert(store.Load() == window with { X = 7 }, "A copy in the middle of saving should not block another one.");
+            }
+            File.Delete(path + ".tmp");
 
             foreach (var bad in (string[])["", "{", "null", "[]", """{"Version":1}""",
                 """{"Version":2,"MainWindow":{"X":1,"Y":1,"Width":800,"Height":600,"Scale":1,"Maximized":false}}""",
@@ -93,6 +99,7 @@ internal static class WindowPlacementChecks
                 Assert(new WindowStateStore(path).Load() is null, "Locked state should be ignored.");
                 store.Save(window);
             }
+            Assert(Directory.GetFiles(directory).Length == 1, "A failed save should leave no staging file.");
             store.Save(window);
             Assert(store.Load() == window, "Saving should work again after a failure.");
         }
