@@ -139,12 +139,6 @@ public sealed partial class TerminalSurface
             return entry;
         }
 
-        internal void Trim(TerminalImages current)
-        {
-            if (_bytes <= Budget) return;
-            EvictTo(Budget);
-        }
-
         private void EvictTo(long limit)
         {
             foreach (var (key, entry) in _entries.OrderBy(e => e.Value.Used).ToArray())

@@ -22,6 +22,7 @@
     <Compile Include="../../src/AgentTerm.App/ProgramStatusPresentation.cs" Link="ProgramStatusPresentation.cs" />
     <Compile Include="../../src/AgentTerm.App/TabProgramStatus.cs" Link="TabProgramStatus.cs" />
     <Compile Include="../../src/AgentTerm.App/ProgramStatusIcon.cs" Link="ProgramStatusIcon.cs" />
+    <Compile Include="../../src/AgentTerm.App/MotionPreferences.cs" Link="MotionPreferences.cs" />
     <Compile Include="../../src/AgentTerm.App/ProgramIconPresentation.cs" Link="ProgramIconPresentation.cs" />
     <Compile Include="../../src/AgentTerm.App/ProgramActivity.cs" Link="ProgramActivity.cs" />
     <Compile Include="../../src/AgentTerm.App/TrailingThrottle.cs" Link="TrailingThrottle.cs" />

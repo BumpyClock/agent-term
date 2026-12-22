@@ -7,6 +7,7 @@ using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Controls.Primitives;
 using Microsoft.UI.Xaml.Media;
 using Windows.Foundation;
+using static Program;
 
 internal static class RequestLayoutChecks
 {
@@ -92,10 +93,10 @@ internal static class RequestLayoutChecks
         foreach (var (button, rect) in actions)
         {
             var id = AutomationProperties.GetName(button);
-            Check(IsShown(button) && rect.Width > 0 && rect.Height > 0, $"{where}: \"{id}\" has no size.");
+            Check(IsVisible(button) && rect.Width > 0 && rect.Height > 0, $"{where}: \"{id}\" has no size.");
             CheckInside(where, id, rect, card);
             Check(rect.Width + Tolerance >= button.DesiredSize.Width, $"{where}: \"{id}\" is clipped to {rect.Width:F1} of {button.DesiredSize.Width:F1} DIP.");
-            foreach (var text in Descendants(button).OfType<TextBlock>().Where(IsShown))
+            foreach (var text in Descendants(button).OfType<TextBlock>().Where(IsVisible))
                 CheckInside(where, $"\"{text.Text}\" in \"{id}\"", Bounds(text, root), rect);
             Check(button is { IsEnabled: true, IsTabStop: true }, $"{where}: \"{id}\" is not keyboard reachable.");
             Check(!Intersects(rect, title), $"{where}: \"{id}\" {Describe(rect)} overlaps the title {Describe(title)}.");
@@ -113,7 +114,7 @@ internal static class RequestLayoutChecks
         var title = Bounds(pane.Title, root);
         var slot = ((FrameworkElement)VisualTreeHelper.GetParent(pane.Title)).TransformToVisual(root).TransformBounds(LayoutInformation.GetLayoutSlot(pane.Title));
         CheckInside(where, "question", title, card);
-        Check(!IsShown(pane.Reject) && !IsShown(pane.Approve), $"{where}: approval actions stayed visible.");
+        Check(!IsVisible(pane.Reject) && !IsVisible(pane.Approve), $"{where}: approval actions stayed visible.");
         Check(Math.Abs(slot.Right - card.Right) <= Tolerance, $"{where}: the question slot ends at {slot.Right:F1}, short of the card edge {card.Right:F1}.");
         var choices = pane.Choices.Children.OfType<Button>().Select(button => (Button: button, Rect: Bounds(button, root))).ToArray();
         Check(choices.Length == 2, $"{where}: expected 2 choices, found {choices.Length}.");
@@ -166,20 +167,6 @@ internal static class RequestLayoutChecks
         element.TransformToVisual(root).TransformBounds(new Rect(0, 0, element.ActualWidth, element.ActualHeight));
 
     private static string Describe(Rect rect) => $"{rect.X:F1},{rect.Y:F1} {rect.Width:F1}x{rect.Height:F1}";
-
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
-    {
-        yield return root;
-        for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
-            foreach (var child in Descendants(VisualTreeHelper.GetChild(root, i))) yield return child;
-    }
-
-    private static bool IsShown(DependencyObject element)
-    {
-        for (DependencyObject? node = element; node is not null; node = VisualTreeHelper.GetParent(node))
-            if (node is UIElement { Visibility: Visibility.Collapsed }) return false;
-        return true;
-    }
 
     private static void Check(bool condition, string message) { if (!condition) throw new InvalidOperationException(message); }
 }

@@ -3,7 +3,6 @@ using Microsoft.UI.Composition;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
-using Windows.UI.ViewManagement;
 
 namespace AgentTerm_App;
 
@@ -11,8 +10,7 @@ namespace AgentTerm_App;
 internal sealed class ActivityLabel : Grid
 {
     private readonly TextBlock _text = new() { Style = AgentUi.Style("AgentLabelText") };
-    private readonly UISettings _settings = new();
-    private readonly AccessibilitySettings _accessibility = new();
+    private readonly IMotionPreferences _preferences = new SystemMotionPreferences();
     private CompositionBrush? _mask;
     private SpriteVisual? _shimmer;
     private string _shown = "";
@@ -22,11 +20,9 @@ internal sealed class ActivityLabel : Grid
     {
         Children.Add(_text);
         _text.SizeChanged += (_, e) => { if (_shimmer is not null) _shimmer.Size = e.NewSize.ToVector2(); };
-        // HighContrastChanged subscription throws 0x80070490 in the unpackaged WinUI host.
-        // ColorValuesChanged also signals contrast changes without that unsupported subscription.
-        Loaded += (_, _) => { _loaded = true; _settings.AnimationsEnabledChanged += AnimationsChanged; _settings.ColorValuesChanged += ColorsChanged; Refresh(); };
+        Loaded += (_, _) => { _loaded = true; _preferences.Changed += PreferencesChanged; Refresh(); };
         ActualThemeChanged += (_, _) => { Stop(); Refresh(); };
-        Unloaded += (_, _) => { _loaded = false; _settings.AnimationsEnabledChanged -= AnimationsChanged; _settings.ColorValuesChanged -= ColorsChanged; Stop(); };
+        Unloaded += (_, _) => { _loaded = false; _preferences.Changed -= PreferencesChanged; Stop(); };
     }
     public void Update(string text, bool active)
     {
@@ -34,8 +30,7 @@ internal sealed class ActivityLabel : Grid
         if (_active == active) return;
         _active = active; Refresh();
     }
-    private void AnimationsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(Refresh);
-    private void ColorsChanged(UISettings sender, object args) => DispatcherQueue.TryEnqueue(Refresh);
+    private void PreferencesChanged() => DispatcherQueue.TryEnqueue(Refresh);
     private void Stop()
     {
         if (_shimmer is null) return;
@@ -48,7 +43,7 @@ internal sealed class ActivityLabel : Grid
     }
     private void Refresh()
     {
-        if (!_active || !_loaded || !_settings.AnimationsEnabled || _accessibility.HighContrast) { Stop(); return; }
+        if (!_active || !_loaded || !_preferences.MotionAllowed) { Stop(); return; }
         if (_shimmer is not null) return;
         var compositor = Microsoft.UI.Xaml.Media.CompositionTarget.GetCompositorForCurrentThread();
         var clear = Windows.UI.Color.FromArgb(0, 255, 255, 255);

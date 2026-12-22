@@ -43,7 +43,7 @@ internal sealed class PaneEffects : IDisposable
         _host.SystemNotificationActivated += SystemNotificationActivated;
         Notices.Removed += notice =>
         {
-            if (notice.RequestId != 0) _resolveWrite(notice.RequestId, false);
+            if (notice.RequiresDecision) _resolveWrite(notice.RequestId, false);
             foreach (var id in _systemNotices.Where(pair => pair.Value == notice.Key).Select(pair => pair.Key).ToArray())
             {
                 _systemNotices.Remove(id);
@@ -93,9 +93,8 @@ internal sealed class PaneEffects : IDisposable
     {
         if (_disposed) return;
         _attention = false;
-        Notices.SetExpiry(notice => notice.ExpiresAt == 0 && !notice.Actions.Contains(NoticeAction.AllowWrite), _clock() + (long)NotificationLifetime.TotalMilliseconds);
-        foreach (var id in _systemNotices.Keys) Safe(() => _host.RemoveSystemNotification(id));
-        _systemNotices.Clear();
+        Notices.SetExpiry(notice => notice.ExpiresAt == 0 && !notice.RequiresDecision, _clock() + (long)NotificationLifetime.TotalMilliseconds);
+        ClearSystemNotifications();
     }
 
     /// <summary>The shell exited or the pane is closing. A program that is gone cannot clear its own progress.</summary>
@@ -106,6 +105,11 @@ internal sealed class PaneEffects : IDisposable
         Safe(() => _view.ShowProgress(TerminalProgressState.Remove, 0));
         Notices.Clear();
         _attention = false;
+        ClearSystemNotifications();
+    }
+
+    private void ClearSystemNotifications()
+    {
         foreach (var id in _systemNotices.Keys) Safe(() => _host.RemoveSystemNotification(id));
         _systemNotices.Clear();
     }
@@ -116,22 +120,18 @@ internal sealed class PaneEffects : IDisposable
         if (Notices.Find(noticeId) is not { } notice) return false;
         switch (action)
         {
-            case NoticeAction.AllowWrite when notice.RequestId != 0:
+            case NoticeAction.AllowWrite when notice.RequiresDecision:
                 var outcome = _resolveWrite(notice.RequestId, true);
                 Notices.Dismiss(noticeId, cancelDecision: false);
                 if (outcome == ClipboardOutcome.Success)
-                    ShowCard("clip-wrote", NoticeSeverity.Info, "Clipboard updated", "Copied the text.", Lifetime(InfoLifetime));
+                    Notices.Show("clip-wrote", NoticeSeverity.Info, "Clipboard updated", "Copied the text.", Lifetime(InfoLifetime));
                 else
-                    ShowCard("clip-failed", NoticeSeverity.Warning, "Clipboard not updated",
+                    Notices.Show("clip-failed", NoticeSeverity.Warning, "Clipboard not updated",
                         outcome == ClipboardOutcome.Unsupported ? "That request is no longer available." : "Windows did not accept the copy.",
                         Lifetime(WarningLifetime));
                 break;
             case NoticeAction.Dismiss:
                 Notices.Dismiss(noticeId);
-                break;
-            case NoticeAction.Show:
-                Notices.Dismiss(noticeId);
-                Safe(_view.Reveal);
                 break;
         }
         return true;
@@ -167,9 +167,7 @@ internal sealed class PaneEffects : IDisposable
         var unseen = !(_view.IsVisible && _host.IsActive(_view.Window));
         var key = "note:" + notification.Title + "\n" + notification.Body;
         var stored = Notices.Show(key, NoticeSeverity.Info, title, notification.Body, unseen ? 0 : Lifetime(NotificationLifetime),
-            [NoticeAction.Dismiss], fromProgram: true);
-        // Repeats merged into the program's request add to the card's count.
-        if (notification.Repeats > 1) Notices.AddRepeats(stored.Id, notification.Repeats - 1);
+            repeats: notification.Repeats);
         if (!unseen) return;
         MarkUnseen();
         if (!_host.IsActive(_view.Window)) Safe(() => _host.FlashWindow(_view.Window));
@@ -211,47 +209,40 @@ internal sealed class PaneEffects : IDisposable
         switch (effect.Kind)
         {
             case ClipboardNoticeKind.Wrote:
-                ShowCard("clip-wrote", NoticeSeverity.Info, "Clipboard updated", $"{who} copied {count} characters.", Lifetime(InfoLifetime), repeats: effect.Repeats);
+                Notices.Show("clip-wrote", NoticeSeverity.Info, "Clipboard updated", $"{who} copied {count} characters.", Lifetime(InfoLifetime), repeats: effect.Repeats);
                 break;
             case ClipboardNoticeKind.Cleared:
-                ShowCard("clip-cleared", NoticeSeverity.Info, "Clipboard cleared", $"{who} cleared the clipboard.", Lifetime(InfoLifetime), repeats: effect.Repeats);
+                Notices.Show("clip-cleared", NoticeSeverity.Info, "Clipboard cleared", $"{who} cleared the clipboard.", Lifetime(InfoLifetime), repeats: effect.Repeats);
                 break;
             case ClipboardNoticeKind.WriteBlocked:
-                ShowCard("clip-write-blocked", NoticeSeverity.Warning, "Clipboard write blocked",
+                Notices.Show("clip-write-blocked", NoticeSeverity.Warning, "Clipboard write blocked",
                     $"{who} tried to copy to the clipboard. Your settings block this.", Lifetime(WarningLifetime), repeats: effect.Repeats);
                 break;
             case ClipboardNoticeKind.WriteTooLarge:
-                ShowCard("clip-write-large", NoticeSeverity.Warning, "Clipboard write too large",
+                Notices.Show("clip-write-large", NoticeSeverity.Warning, "Clipboard write too large",
                     $"{who} tried to copy {FormatBytes(effect.Length)}. The limit is {FormatBytes(options.ClipboardMaxBytes)}.", Lifetime(WarningLifetime), repeats: effect.Repeats);
                 break;
             case ClipboardNoticeKind.WriteFailed:
-                ShowCard("clip-failed", NoticeSeverity.Warning, "Clipboard not updated", "Windows did not accept the copy.", Lifetime(WarningLifetime), repeats: effect.Repeats);
+                Notices.Show("clip-failed", NoticeSeverity.Warning, "Clipboard not updated", "Windows did not accept the copy.", Lifetime(WarningLifetime), repeats: effect.Repeats);
                 break;
             case ClipboardNoticeKind.WriteRequested:
                 var preview = effect.Preview.Length == 0 ? "" : $" “{effect.Preview}”";
-                ShowCard("clip-ask:" + effect.RequestId.ToString(CultureInfo.InvariantCulture), NoticeSeverity.Warning, "Copy to clipboard?",
-                    $"{who} wants to copy {count} characters.{preview}", 0, [NoticeAction.AllowWrite, NoticeAction.Dismiss], effect.RequestId);
+                Notices.Show("clip-ask:" + effect.RequestId.ToString(CultureInfo.InvariantCulture), NoticeSeverity.Warning, "Copy to clipboard?",
+                    $"{who} wants to copy {count} characters.{preview}", 0, requestId: effect.RequestId);
                 MarkUnseen();
                 break;
             case ClipboardNoticeKind.ReadServed:
-                ShowCard("clip-read", NoticeSeverity.Warning, "Clipboard read", $"{who} read {count} characters from your clipboard.", Lifetime(WarningLifetime), repeats: effect.Repeats);
+                Notices.Show("clip-read", NoticeSeverity.Warning, "Clipboard read", $"{who} read {count} characters from your clipboard.", Lifetime(WarningLifetime), repeats: effect.Repeats);
                 break;
             case ClipboardNoticeKind.ReadBlocked:
-                ShowCard("clip-read-blocked", NoticeSeverity.Info, "Clipboard read blocked",
+                Notices.Show("clip-read-blocked", NoticeSeverity.Info, "Clipboard read blocked",
                     $"{who} asked to read your clipboard. Reads are off in Settings.", Lifetime(WarningLifetime), repeats: effect.Repeats);
                 break;
             case ClipboardNoticeKind.ReadFailed:
-                ShowCard("clip-read-failed", NoticeSeverity.Info, "Clipboard read failed",
+                Notices.Show("clip-read-failed", NoticeSeverity.Info, "Clipboard read failed",
                     $"{who} asked to read your clipboard, but it could not be read or is over the size limit.", Lifetime(WarningLifetime), repeats: effect.Repeats);
                 break;
         }
-    }
-
-    private void ShowCard(string key, NoticeSeverity severity, string title, string message, long expiresAt,
-        IReadOnlyList<NoticeAction>? actions = null, long requestId = 0, int repeats = 1)
-    {
-        var card = Notices.Show(key, severity, title, message, expiresAt, actions, requestId, fromProgram: true);
-        if (repeats > 1) Notices.AddRepeats(card.Id, repeats - 1);
     }
 
     private long Lifetime(TimeSpan span) => _clock() + (long)span.TotalMilliseconds;
@@ -263,8 +254,7 @@ internal sealed class PaneEffects : IDisposable
 
     private void SystemNotificationActivated(long id)
     {
-        if (!_systemNotices.TryGetValue(id, out var key)) return;
-        _systemNotices.Remove(id);
+        if (!_systemNotices.Remove(id, out var key)) return;
         Safe(() => _host.RemoveSystemNotification(id));
         var notice = Notices.Items.FirstOrDefault(item => item.Key == key);
         if (notice is not null) Notices.Dismiss(notice.Id);

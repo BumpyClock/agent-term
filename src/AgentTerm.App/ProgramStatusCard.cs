@@ -21,7 +21,7 @@ internal sealed partial class ProgramStatusCard : Grid
     private readonly Button _pin;
     private readonly Button _close;
     private readonly Dictionary<(int Pane, string Id), ReportRow> _entries = [];
-    private readonly IProgramIconPreferences? _iconPreferences;
+    private readonly IMotionPreferences? _iconPreferences;
     private (int Pane, string Id)[] _order = [];
     private readonly Dictionary<int, TextBlock> _headings = [];
     private readonly Microsoft.UI.Dispatching.DispatcherQueueTimer _clock;
@@ -29,7 +29,7 @@ internal sealed partial class ProgramStatusCard : Grid
     internal event Action? KeepOpen;
     internal event Action? Dismiss;
 
-    internal ProgramStatusCard(IProgramIconPreferences? iconPreferences = null)
+    internal ProgramStatusCard(IMotionPreferences? iconPreferences = null)
     {
         _iconPreferences = iconPreferences;
         var layout = (Grid)XamlReader.Load("""
@@ -189,7 +189,7 @@ internal sealed partial class ProgramStatusCard : Grid
         private DateTimeOffset _updated;
         internal Grid Root { get; }
 
-        internal ReportRow(IProgramIconPreferences? preferences)
+        internal ReportRow(IMotionPreferences? preferences)
         {
             Root = (Grid)XamlReader.Load("""
                 <Grid xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"

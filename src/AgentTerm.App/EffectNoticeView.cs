@@ -27,7 +27,6 @@ internal sealed class EffectNoticeView : StackPanel
 
     private static readonly Style InfoIconStyle = IconStyle("AccentTextFillColorPrimaryBrush");
     private static readonly Style WarningIconStyle = IconStyle("SystemFillColorCautionBrush");
-    private static readonly Style ErrorIconStyle = IconStyle("SystemFillColorCriticalBrush");
 
     private readonly NoticeCenter _center;
     private readonly Action<long, NoticeAction> _invoke;
@@ -75,7 +74,7 @@ internal sealed class EffectNoticeView : StackPanel
                 Foreground = (Microsoft.UI.Xaml.Media.Brush)Application.Current.Resources["TextFillColorSecondaryBrush"],
             });
 
-        var decision = notice.Actions.Contains(NoticeAction.AllowWrite);
+        var decision = notice.RequiresDecision;
         if (decision)
         {
             var buttons = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8, Margin = new Thickness(0, 8, 0, 0) };
@@ -98,7 +97,7 @@ internal sealed class EffectNoticeView : StackPanel
         {
             Glyph = notice.Severity == NoticeSeverity.Info ? "" : "", FontSize = 16, VerticalAlignment = VerticalAlignment.Top,
             Margin = new Thickness(0, 2, 0, 0),
-            Style = notice.Severity switch { NoticeSeverity.Error => ErrorIconStyle, NoticeSeverity.Warning => WarningIconStyle, _ => InfoIconStyle },
+            Style = notice.Severity == NoticeSeverity.Info ? InfoIconStyle : WarningIconStyle,
         };
         AutomationProperties.SetAccessibilityView(icon, Microsoft.UI.Xaml.Automation.Peers.AccessibilityView.Raw);
         grid.Children.Add(icon);

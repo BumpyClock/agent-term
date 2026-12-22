@@ -162,7 +162,22 @@ internal static class Program
         finally { window.Close(); await ProgramActivityChecks.ShutdownTestDispatcherQueueAsync(); app.Exit(); }
     }
 
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
+    internal sealed class FakeMotionPreferences : IMotionPreferences
+    {
+        public bool AnimationsEnabled { get; private set; } = true;
+        public bool HighContrast { get; private set; }
+        public event Action? Changed;
+        public int Subscribers => Changed?.GetInvocationList().Length ?? 0;
+
+        public void Set(bool animate, bool highContrast)
+        {
+            AnimationsEnabled = animate;
+            HighContrast = highContrast;
+            Changed?.Invoke();
+        }
+    }
+
+    internal static IEnumerable<DependencyObject> Descendants(DependencyObject root)
     {
         yield return root;
         for (var i = 0; i < VisualTreeHelper.GetChildrenCount(root); i++)
@@ -173,7 +188,7 @@ internal static class Program
 
     private static bool ShowsText(DependencyObject root, string text) => Descendants(root).OfType<TextBlock>().Any(t => t.Text == text && IsVisible(t));
 
-    private static bool IsVisible(DependencyObject element)
+    internal static bool IsVisible(DependencyObject element)
     {
         for (DependencyObject? node = element; node is not null; node = VisualTreeHelper.GetParent(node))
             if (node is UIElement { Visibility: Visibility.Collapsed }) return false;

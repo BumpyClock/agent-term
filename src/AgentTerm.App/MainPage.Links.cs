@@ -56,8 +56,6 @@ public sealed partial class MainPage
             " Ctrl+click opens a link. Right-click a link, or press the Menu key at the text cursor, for the link menu.");
     }
 
-    private static bool LinkModifierDown() => TerminalLinkGesture.IsOpenModifier(Modifiers());
-
     private static bool PointerShowsHover(PointerRoutedEventArgs e) =>
         e.Pointer.PointerDeviceType is PointerDeviceType.Mouse or PointerDeviceType.Pen;
 

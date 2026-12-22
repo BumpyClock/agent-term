@@ -119,13 +119,11 @@ internal sealed class EffectsSettingsPanel : StackPanel
     private static void Select<T>(ComboBox box, T value)
     {
         foreach (var item in box.Items)
-            if (item is ComboBoxItem { Tag: T tag } combo && EqualityComparerEquals(tag, value))
+            if (item is ComboBoxItem { Tag: T tag } combo && EqualityComparer<T>.Default.Equals(tag, value))
             {
                 box.SelectedItem = combo;
                 return;
             }
         box.SelectedIndex = 0;
     }
-
-    private static bool EqualityComparerEquals<T>(T left, T right) => System.Collections.Generic.EqualityComparer<T>.Default.Equals(left, right);
 }

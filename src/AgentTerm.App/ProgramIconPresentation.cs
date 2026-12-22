@@ -2,31 +2,23 @@ using System;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Automation;
 using Microsoft.UI.Xaml.Controls;
-using Windows.UI.ViewManagement;
 
 namespace AgentTerm_App;
-
-internal interface IProgramIconPreferences
-{
-    bool HighContrast { get; }
-    bool AnimationsEnabled { get; }
-    event Action? Changed;
-}
 
 // The tab adapter and report rows share source rendering, preference refresh and sweep visibility.
 internal sealed class ProgramIconPresentation : ContentControl
 {
     private readonly ContentPresenter _icon = new() { Width = 16, Height = 16, HorizontalAlignment = HorizontalAlignment.Center, VerticalAlignment = VerticalAlignment.Center };
     private readonly ProgramActivity _activity;
-    private readonly IProgramIconPreferences _preferences;
+    private readonly IMotionPreferences _preferences;
     private IconSource? _source;
     private double _glyphSize = 16;
     private bool _loaded;
 
-    internal ProgramIconPresentation(IProgramIconPreferences? preferences = null, Func<bool>? motionAllowed = null)
+    internal ProgramIconPresentation(IMotionPreferences? preferences = null, Func<bool>? motionAllowed = null)
     {
-        _preferences = preferences ?? new SystemPreferences();
-        _activity = new(ProgramActivityKind.TabIcon, motionAllowed ?? (() => !_preferences.HighContrast && _preferences.AnimationsEnabled));
+        _preferences = preferences ?? new SystemMotionPreferences();
+        _activity = new(ProgramActivityKind.TabIcon, motionAllowed ?? (() => _preferences.MotionAllowed));
         Width = Height = 20;
         IsTabStop = false;
         IsHitTestVisible = false;
@@ -94,36 +86,5 @@ internal sealed class ProgramIconPresentation : ContentControl
         var icon = new FontIcon { Glyph = source.Glyph, FontFamily = source.FontFamily, FontSize = _glyphSize };
         if (source.Foreground is { } foreground) icon.Foreground = foreground;
         return icon;
-    }
-
-    private sealed class SystemPreferences : IProgramIconPreferences
-    {
-        private readonly UISettings _settings = new();
-        private readonly AccessibilitySettings _accessibility = new();
-        private Action? _changed;
-        public bool HighContrast => _accessibility.HighContrast;
-        public bool AnimationsEnabled => _settings.AnimationsEnabled;
-        public event Action? Changed
-        {
-            add
-            {
-                if (_changed is null)
-                {
-                    _settings.ColorValuesChanged += SettingsChanged;
-                    _settings.AnimationsEnabledChanged += SettingsChanged;
-                }
-                _changed += value;
-            }
-            remove
-            {
-                _changed -= value;
-                if (_changed is null)
-                {
-                    _settings.ColorValuesChanged -= SettingsChanged;
-                    _settings.AnimationsEnabledChanged -= SettingsChanged;
-                }
-            }
-        }
-        private void SettingsChanged(UISettings sender, object args) => _changed?.Invoke();
     }
 }

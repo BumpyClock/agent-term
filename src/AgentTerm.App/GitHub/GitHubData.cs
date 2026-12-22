@@ -36,6 +36,13 @@ internal static class GitHubData
     public static bool IsGitHubUrl(string url) =>
         url.StartsWith("https://github.com/", StringComparison.Ordinal) && IsUrlText(url);
 
+    internal static string ReadAvatarUrl(JsonElement value, string key = "avatarUrl")
+    {
+        var url = Text(value, key, optional: true);
+        Require(url.Length == 0 || IsGitHubAvatarUrl(url));
+        return url;
+    }
+
     public static bool IsGitHubAvatarUrl(string url) =>
         Encoding.UTF8.GetByteCount(url) <= 2048 &&
         (url.StartsWith("https://avatars.githubusercontent.com/", StringComparison.Ordinal) ||
@@ -69,12 +76,7 @@ internal static class GitHubData
         if (state == "OPEN" && Flag(value, "isDraft", false)) state = "DRAFT";
         var authorValue = Get(value, "author");
         var author = IsNull(authorValue) ? "" : Text(authorValue, "login");
-        var avatarUrl = "";
-        if (!IsNull(authorValue))
-        {
-            avatarUrl = Text(authorValue, "avatarUrl", true);
-            Require(avatarUrl.Length == 0 || IsGitHubAvatarUrl(avatarUrl));
-        }
+        var avatarUrl = IsNull(authorValue) ? "" : ReadAvatarUrl(authorValue);
         var head = Text(value, "headRefName");
         var @base = Text(value, "baseRefName");
         var review = Text(value, "reviewDecision", true);
@@ -216,8 +218,7 @@ internal static class GitHubData
         var login = Text(user, "login");
         Require(IsLogin(login));
         var name = Text(user, "name", true);
-        var avatarUrl = Text(user, "avatar_url", true);
-        Require(avatarUrl.Length == 0 || IsGitHubAvatarUrl(avatarUrl));
+        var avatarUrl = ReadAvatarUrl(user, "avatar_url");
         return new GitHubSnapshot { Id = id.ToString(CultureInfo.InvariantCulture), Login = login, Name = name, AvatarUrl = avatarUrl };
     }
 

@@ -10,7 +10,7 @@ internal readonly record struct TaskbarProgress(TaskbarProgressKind Kind, int Pe
     internal static TaskbarProgress None => new(TaskbarProgressKind.None, 0);
 }
 
-internal enum NoticeSeverity { Info, Warning, Error }
+internal enum NoticeSeverity { Info, Warning }
 
 internal enum NoticeAction
 {
@@ -18,8 +18,6 @@ internal enum NoticeAction
     Dismiss,
     /// <summary>Complete the clipboard write the notice asks about.</summary>
     AllowWrite,
-    /// <summary>Bring the pane forward.</summary>
-    Show,
 }
 
 /// <summary>
@@ -28,7 +26,10 @@ internal enum NoticeAction
 /// A nonzero RequestId owns a pending clipboard decision. Removal must cancel it unless the action already resolved it.
 /// </summary>
 internal sealed record Notice(long Id, string Key, NoticeSeverity Severity, string Title, string Message, int Repeats, long ExpiresAt,
-    IReadOnlyList<NoticeAction> Actions, long RequestId = 0, bool FromProgram = false);
+    long RequestId)
+{
+    internal bool RequiresDecision => RequestId != 0;
+}
 
 /// <summary>A Windows notification request. <see cref="Id"/> identifies it when the user activates it.</summary>
 internal sealed record SystemNotification(long Id, string Title, string Body, nint Window);

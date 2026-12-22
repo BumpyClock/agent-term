@@ -9,6 +9,7 @@ using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Media.Imaging;
 using Windows.Graphics.Imaging;
 using Windows.Storage;
+using static Program;
 
 internal static class ProgramStatusUiChecks
 {
@@ -390,8 +391,8 @@ internal static class ProgramStatusUiChecks
 
     internal static async Task CheckIconPreferencesAsync(Window window)
     {
-        var preferences = new IconPreferences();
-        preferences.SetContrast(true);
+        var preferences = new FakeMotionPreferences();
+        preferences.Set(true, true);
         var tab = new TabViewItem { Header = "PowerShell" };
         var status = new TabProgramStatus(tab);
         tab.Tag = status;
@@ -413,7 +414,7 @@ internal static class ProgramStatusUiChecks
         Check(preferences.Subscribers == 2, "Each loaded presentation must observe preferences once.");
         foreach (var contrast in new[] { false, true, false })
         {
-            preferences.SetContrast(contrast);
+            preferences.Set(true, contrast);
             await Task.Delay(150);
             foreach (var mark in new[] { tabMark, rowMark })
                 Check(contrast ? mark.ReadLocalValue(IconElement.ForegroundProperty) == DependencyProperty.UnsetValue
@@ -435,7 +436,7 @@ internal static class ProgramStatusUiChecks
         rowMark = Descendants(card).OfType<PathIcon>().Single();
         foreach (var contrast in new[] { true, false })
         {
-            preferences.SetContrast(contrast);
+            preferences.Set(true, contrast);
             await Task.Delay(100);
             Check(contrast ? rowMark.ReadLocalValue(IconElement.ForegroundProperty) == DependencyProperty.UnsetValue
                 : rowMark.Foreground is SolidColorBrush brush && brush.Color == brand,
@@ -449,7 +450,7 @@ internal static class ProgramStatusUiChecks
         await Task.Delay(100);
         Check(preferences.Subscribers == 0, "Unloaded presentations must release preference subscriptions.");
         Check(Descendants(card).OfType<ProgramActivity>().All(a => !a.IsAnimating), "Unloading must stop row motion.");
-        preferences.SetContrast(true);
+        preferences.Set(true, true);
         host.Children.Add(icon);
         host.Children.Add(card);
         await Task.Delay(150);
@@ -477,16 +478,6 @@ internal static class ProgramStatusUiChecks
         orphanCard.RefreshAges(updated.AddMinutes(2));
         Check(identity.Text == "build/test · 2m ago", "The report age must catch up after the selection clears.");
         host.Children.Clear();
-    }
-
-    private sealed class IconPreferences : IProgramIconPreferences
-    {
-        public bool HighContrast { get; private set; }
-        public bool AnimationsEnabled => true;
-        private Action? _changed;
-        internal int Subscribers => _changed?.GetInvocationList().Length ?? 0;
-        public event Action? Changed { add => _changed += value; remove => _changed -= value; }
-        internal void SetContrast(bool value) { HighContrast = value; _changed?.Invoke(); }
     }
 
     internal static async Task CheckLayoutAsync(Window window)
@@ -606,12 +597,6 @@ internal static class ProgramStatusUiChecks
         yield return peer.GetName();
         foreach (var child in peer.GetChildren() ?? [])
             foreach (var name in AccessibleNames(child)) yield return name;
-    }
-    private static IEnumerable<DependencyObject> Descendants(DependencyObject root)
-    {
-        yield return root;
-        for (var index = 0; index < VisualTreeHelper.GetChildrenCount(root); index++)
-            foreach (var child in Descendants(VisualTreeHelper.GetChild(root, index))) yield return child;
     }
     internal static async Task CaptureAsync(FrameworkElement element, string name)
     {

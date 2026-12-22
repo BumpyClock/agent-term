@@ -239,7 +239,7 @@
                                        AutomationProperties.LiveSetting="Polite" />
                             <HyperlinkButton x:Name="StatusRetry" Grid.Column="2" Padding="6,0" MinHeight="0" FontSize="12"
                                              VerticalAlignment="Top" Margin="0,-1,0,0" Visibility="Collapsed"
-                                             Click="Retry_Click" />
+                                             Click="Refresh_Click" />
                         </Grid>
                     </Border>
 
@@ -366,7 +366,7 @@
                 </Grid>
             </Border>
             <Button x:Name="TakeoverRetry" Margin="0,8,0,0" MinWidth="120" HorizontalAlignment="Center"
-                    Style="{StaticResource AccentButtonStyle}" Click="Retry_Click" />
+                    Style="{StaticResource AccentButtonStyle}" Click="Refresh_Click" />
         </StackPanel>
     </Grid>
 </UserControl>
