@@ -700,7 +700,7 @@ internal sealed partial class GitHubDashboardView : UserControl
         }
         GitHubMotion.FadeTo(skeleton, 0, GitHubMotion.Standard, () =>
         {
-            if (Visual(skeleton).Opacity == 0) skeleton.Visibility = Visibility.Collapsed;
+            if (GitHubMotion.Of(skeleton).Opacity == 0) skeleton.Visibility = Visibility.Collapsed;
             UpdateShimmer();
         });
         if (_open) GitHubMotion.FadeTo(content, 1, GitHubMotion.Standard);
@@ -710,8 +710,6 @@ internal sealed partial class GitHubDashboardView : UserControl
             GitHubMotion.Show(content);
         }
     }
-
-    private static Microsoft.UI.Composition.Visual Visual(UIElement element) => GitHubMotion.Of(element);
 
     private static bool Contains(DependencyObject ancestor, DependencyObject element)
     {
@@ -857,8 +855,6 @@ internal sealed partial class GitHubDashboardView : UserControl
     private void Refresh_Click(object sender, RoutedEventArgs e) => Refresh(GitHubRefreshReason.Manual);
 
     private void HeaderAvatar_Click(object sender, RoutedEventArgs e) => CloseRequested?.Invoke();
-
-    private void Retry_Click(object sender, RoutedEventArgs e) => Refresh(GitHubRefreshReason.Manual);
 
     private void Copy_Click(object sender, RoutedEventArgs e)
     {

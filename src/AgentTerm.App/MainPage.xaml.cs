@@ -199,7 +199,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
     public void SetActive(bool visible)
     {
         _viewActive = visible;
-        SetAgentAnimation(visible && IsLoaded);
+        RefreshAgent(visible && IsLoaded);
         if (_state == SessionState.Disposed) return;
         if (!visible)
         {
@@ -1534,7 +1534,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             StopRefresh();
             Terminal.SuspendRendering();
         }
-        SetAgentAnimation(false);
+        RefreshAgent(false);
         CancelSelectionGesture();
     }
 

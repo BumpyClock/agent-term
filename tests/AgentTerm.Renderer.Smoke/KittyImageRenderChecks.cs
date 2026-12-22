@@ -137,10 +137,8 @@ internal static class KittyImageRenderChecks
             throw new Exception("An image generation must upload once for every placement that shows all of it.");
         var big = Enumerable.Range(0, 5).Select(_ => Place(Solid(2048, 2048, 9, 9, 9), TerminalImageLayer.AboveText, 0, 0, 10, 20)).ToArray();
         foreach (var data in big) cache.Get(device, data);
-        var current = new TerminalImages([big[0]], 10, 20);
-        cache.Trim(current);
         if (cache.Bytes > TerminalSurface.ImageBitmaps.Budget || !ReferenceEquals(cache.Get(device, big[0]), cache.Get(device, big[0])))
-            throw new Exception($"Trimming must fit the budget and keep drawn bitmaps, held {cache.Bytes} bytes.");
+            throw new Exception($"Bitmap admission must respect the budget and reuse cached images, held {cache.Bytes} bytes.");
         using (var other = new CanvasDevice())
         {
             cache.Get(other, image);
@@ -183,7 +181,6 @@ internal static class KittyImageRenderChecks
                     throw new Exception("Current-frame crops must fit the bitmap budget at every admission.");
             }
         }
-        cache.Trim(new TerminalImages(placements, 10, 20));
         for (var x = 0; x < 100; x++) Expect(target, x, 10, 255, 0, 0,
             "Every placement must survive eviction and pending drawing-resource release.");
     }

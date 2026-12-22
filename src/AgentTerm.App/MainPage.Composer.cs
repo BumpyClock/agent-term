@@ -148,8 +148,6 @@ public sealed partial class MainPage
         AgentUpdate.Run();
     }
 
-    private void SetAgentAnimation(bool active) => RefreshAgent(active);
-
     private void RefreshAgent(bool active)
     {
         if (_surfaceOpen) UpdateSurface(active);

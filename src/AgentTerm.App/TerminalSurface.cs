@@ -620,11 +620,9 @@ public sealed partial class TerminalSurface : UserControl
 
         private ReadOnlySpan<char> FinishKey(bool bold, bool italic, int singleCellWidth)
         {
-            _key[_keyLength] = (char)('0' + Style(bold, italic) + 4 * singleCellWidth);
+            _key[_keyLength] = (char)('0' + StyleIndex(bold, italic) + 4 * singleCellWidth);
             return _key.AsSpan(0, _keyLength + 1);
         }
-
-        private static int Style(bool bold, bool italic) => (bold ? 1 : 0) | (italic ? 2 : 0);
 
         private CanvasTextLayout? CreateRun(CanvasDevice device, ReadOnlySpan<char> cellTexts, int cells, bool bold, bool italic)
         {
@@ -639,11 +637,11 @@ public sealed partial class TerminalSurface : UserControl
             }
             if (cell != cells) return null;
             using var format = CreateFormat(bold, italic, _metrics.Size, _metrics.Family);
-            if (_references[Style(bold, italic)] is not { } reference)
+            if (_references[StyleIndex(bold, italic)] is not { } reference)
             {
                 using var primary = new CanvasTextLayout(device, "M", format, _metrics.CellWidth, _metrics.CellHeight);
                 if (_runFaces.Read(primary) is not { } face) return null;
-                _references[Style(bold, italic)] = reference = (face, primary.LineMetrics[0].Baseline);
+                _references[StyleIndex(bold, italic)] = reference = (face, primary.LineMetrics[0].Baseline);
             }
             var layout = new CanvasTextLayout(device, new string(text, 0, length), format, cells * _metrics.CellWidth, _metrics.CellHeight)
             {

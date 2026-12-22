@@ -164,13 +164,7 @@ internal static class GitHubCache
         var id = ReadString(Get(value, "id"));
         var login = ReadString(Get(value, "login"));
         var name = ReadString(Get(value, "name"));
-        var avatarUrl = "";
-        // Older snapshots predate avatar support.
-        if (!IsNull(Get(value, "avatarUrl")))
-        {
-            avatarUrl = ReadString(Get(value, "avatarUrl"));
-            Require(avatarUrl.Length == 0 || GitHubData.IsGitHubAvatarUrl(avatarUrl));
-        }
+        var avatarUrl = GitHubData.ReadAvatarUrl(value);
         Require(id.Length is > 0 and <= 20 && id.All(char.IsAsciiDigit) && GitHubData.IsLogin(login));
         return new GitHubSnapshot
         {
@@ -213,12 +207,7 @@ internal static class GitHubCache
                 return number;
             }).ToArray();
             Require(GitHubData.IsGitHubUrl(texts[2]));
-            var avatarUrl = "";
-            if (!IsNull(Get(value, "avatarUrl")))
-            {
-                avatarUrl = ReadString(Get(value, "avatarUrl"));
-                Require(avatarUrl.Length == 0 || GitHubData.IsGitHubAvatarUrl(avatarUrl));
-            }
+            var avatarUrl = GitHubData.ReadAvatarUrl(value);
             var labels = Get(value, "labels");
             RequireArray(labels, 10);
             var checks = Get(value, "checks");

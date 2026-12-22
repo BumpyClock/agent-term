@@ -504,7 +504,6 @@ public sealed partial class TerminalSurface
                 using (var drawing = raster.CreateDrawingSession())
                     DrawFrameCore(drawing, frame, metrics.CellWidth, metrics.CellHeight, _layouts, false, false, metrics.FontSize,
                         metrics.Transparent, metrics.FontFamily, true, metrics.GridTop, request.TextPhase, _images, metrics.Height);
-                _images.Trim(frame.Images);
                 dirty = PixelBounds.Of(raster.SizeInPixels);
             }
             else if (!ReferenceEquals(previous!.Frame.Cells, frame.Cells) || !ReferenceEquals(previous.Frame.Images, frame.Images) ||
