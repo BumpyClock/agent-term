@@ -19,21 +19,21 @@ internal sealed class NoticeCenter
 
     /// <summary>Shows a notice, replacing one with the same key. Returns the stored notice.</summary>
     internal Notice Show(string key, NoticeSeverity severity, string title, string message, long expiresAt,
-        IReadOnlyList<NoticeAction>? actions = null, long requestId = 0, bool fromProgram = false)
+        long requestId = 0, int repeats = 1)
     {
-        var repeats = 1;
+        repeats = Math.Max(1, repeats);
         var index = _items.FindIndex(item => item.Key == key);
         if (index >= 0)
         {
-            repeats = _items[index].Repeats + 1;
+            repeats += _items[index].Repeats;
             RemoveAt(index);
         }
-        var notice = new Notice(++_nextId, key, severity, title, message, repeats, expiresAt, actions ?? [NoticeAction.Dismiss], requestId, fromProgram);
+        var notice = new Notice(++_nextId, key, severity, title, message, repeats, expiresAt, requestId);
         _items.Add(notice);
         while (_items.Count > MaxVisible)
         {
             // Drop what the user can ignore before what waits for a decision.
-            var victim = _items.FindIndex(item => item.RequestId == 0);
+            var victim = _items.FindIndex(item => !item.RequiresDecision);
             RemoveAt(victim < 0 ? 0 : victim);
         }
         Publish();
@@ -49,15 +49,6 @@ internal sealed class NoticeCenter
         RemoveAt(index, cancelDecision);
         Publish();
         return true;
-    }
-
-    /// <summary>Counts repeats the program made before the notice was shown, so the card can say how many.</summary>
-    internal void AddRepeats(long id, int extra)
-    {
-        var index = _items.FindIndex(item => item.Id == id);
-        if (index < 0 || extra <= 0) return;
-        _items[index] = _items[index] with { Repeats = _items[index].Repeats + extra };
-        Publish();
     }
 
     /// <summary>Starts the clock on matching notices that waited for the user to look.</summary>

@@ -278,7 +278,7 @@ internal static class EffectsHostChecks
 
         rig.Effects.Apply([new ClipboardEffect(ClipboardNoticeKind.WriteRequested, 9, "nvim", 42, "hello world")]);
         var ask = rig.Effects.Notices.Items.Last();
-        Require(ask.RequestId == 42 && ask.ExpiresAt == 0 && ask.Actions.Contains(NoticeAction.AllowWrite) && ask.Message.Contains("hello world", StringComparison.Ordinal) &&
+        Require(ask.RequestId == 42 && ask.ExpiresAt == 0 && ask.RequiresDecision && ask.Message.Contains("hello world", StringComparison.Ordinal) &&
             ask.Message.Contains("nvim", StringComparison.Ordinal), "A held write should wait for a decision and show its preview.");
         Require(rig.Effects.Invoke(ask.Id, NoticeAction.AllowWrite) && rig.Writes.SequenceEqual([(42L, true)]), "Allowing should complete the write.");
         Require(rig.Effects.Notices.Items.All(item => item.RequestId == 0) && rig.Effects.Notices.Items.Any(item => item.Key == "clip-wrote"), "Allowing should replace the question with the result.");
@@ -330,13 +330,13 @@ internal static class EffectsHostChecks
         var changes = 0;
         center.Changed += () => changes++;
         center.Show("a", NoticeSeverity.Info, "A", "one", 100);
-        var merged = center.Show("a", NoticeSeverity.Info, "A", "two", 200);
-        Require(center.Items.Count == 1 && merged.Repeats == 2 && merged.Message == "two", "A repeated key should merge and count.");
+        var merged = center.Show("a", NoticeSeverity.Info, "A", "two", 200, repeats: 3);
+        Require(changes == 2 && center.Items.Single() == merged && merged.Repeats == 4 && merged.Message == "two", "A repeat batch should publish the final count once.");
         center.Show("b", NoticeSeverity.Info, "B", "b", 300);
         Require(center.NextExpiry == 200, "The next expiry should be the earliest deadline.");
         Require(center.Expire(250) && center.Items.Count == 1 && center.NextExpiry == 300, "Expiry should remove only past deadlines.");
         Require(!center.Expire(250), "Expiring nothing should not notify.");
-        var persistent = center.Show("held", NoticeSeverity.Warning, "H", "h", 0, [NoticeAction.AllowWrite], 5);
+        var persistent = center.Show("held", NoticeSeverity.Warning, "H", "h", 0, requestId: 5);
         Require(center.NextExpiry == 300 && center.Expire(10_000) && center.Items.Single().Id == persistent.Id, "A persistent card must outlive timers.");
         center.Show("x1", NoticeSeverity.Info, "x", "x", 0);
         center.Show("x2", NoticeSeverity.Info, "x", "x", 0);
