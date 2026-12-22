@@ -84,7 +84,7 @@
                     <Rectangle Width="11" Height="1" Fill="{Binding Foreground, ElementName=SplitDownButton}" />
                 </Border>
             </Button>
-            <Button x:Name="CloseButton" Width="28" MinWidth="0" Height="28" Padding="0"
+            <Button x:Name="CloseButton" Width="28" MinWidth="0" Height="28" Padding="0" Visibility="Collapsed"
                     Style="{StaticResource PaneActionButtonStyle}"
                     Click="Close_Click" AutomationProperties.Name="Close pane" ToolTipService.ToolTip="Close pane">
                 <FontIcon Glyph="&#xE8BB;" FontSize="11" />
@@ -98,8 +98,8 @@
                 <MenuFlyout x:Name="PaneMenu" Placement="BottomEdgeAlignedRight">
                     <MenuFlyoutItem Text="Split pane right" Click="SplitRight_Click" />
                     <MenuFlyoutItem Text="Split pane down" Click="SplitDown_Click" />
-                    <MenuFlyoutSeparator />
-                    <MenuFlyoutItem Text="Close pane" Click="Close_Click">
+                    <MenuFlyoutSeparator x:Name="CloseMenuSeparator" Visibility="Collapsed" />
+                    <MenuFlyoutItem x:Name="CloseMenuItem" Text="Close pane" Click="Close_Click" Visibility="Collapsed">
                         <MenuFlyoutItem.Icon><FontIcon Glyph="&#xE8BB;" /></MenuFlyoutItem.Icon>
                     </MenuFlyoutItem>
                 </MenuFlyout>
