@@ -18,17 +18,18 @@ internal static class PaneStatusChecks
         }
         var windows = new ShellProfile("pwsh", "PowerShell", "pwsh.exe", "", "C:\\");
         Check(ShellDirectory.FromReport("file://localhost/C:/space%20%C3%A9", windows)?.Path == "C:\\space é", "URI decoding must preserve spaces and Unicode.");
+        Check(ShellDirectory.FromReport("file://localhost/C:/", windows)?.Path == "C:\\", "A shell at a drive root must report its directory.");
         Check(ShellDirectory.FromReport("\"C:\\repo # %20\"", windows)?.Path == "C:\\repo # %20", "Quoted Windows reports from prompt tools must not URI-decode literal percent signs.");
         Check(ShellDirectory.FromReport("file://remote-host/C:/repo", windows) is null, "Remote OSC reports must not trigger local Git.");
         Check(ShellDirectory.FromReport("file://localhost/home/dev/repo", windows with { Id = "wsl:Ubuntu" }) == new ShellDirectory("/home/dev/repo", "Ubuntu"), "WSL reports must retain their distribution.");
         Check(ShellDirectory.FromReport("file://localhost/C:/bad%1Bpath", windows) is null, "Control-containing reports must be rejected.");
         CheckSplitDirectories(windows);
         var oid = new string('a', 40);
-        var renamed = GitStatusParser.ParseStatus($"# branch.oid {oid}\0# branch.head feature/long\0# branch.ab +2 -3\02 R. N... 100644 100644 100644 {oid} {oid} R100 new\0? old-looking-name\0? untracked\0");
+        var (renamed, changes) = GitStatusParser.ParseStatus($"# branch.oid {oid}\0# branch.head feature/long\0# branch.ab +2 -3\02 R. N... 100644 100644 100644 {oid} {oid} R100 new\0? old-looking-name\0? untracked\0");
         Check(renamed.Staged && renamed.Untracked && renamed.Ahead == 2 && renamed.Behind == 3, "Renames must consume their source record and tracking counts must survive.");
-        var detached = GitStatusParser.ParseStatus($"# branch.oid {oid}\0# branch.head (detached)\0");
+        var (detached, _) = GitStatusParser.ParseStatus($"# branch.oid {oid}\0# branch.head (detached)\0");
         Check(detached.Kind == GitBranchKind.Detached && detached.BranchLabel == "detached aaaaaaaa", "Detached HEAD must show its short commit.");
-        Check(GitStatusParser.ParseLines("2\t1\tname\0-\t-\tbinary\0") == new GitLineChanges(2, 1, true), "Binary entries must not contribute line totals.");
+        Check(GitStatusParser.ParseLines("2\t1\tname\0-\t-\tnew\0", changes).Lines == new GitLineChanges(2, 1, true), "Binary entries must not contribute line totals.");
         await MonitorAsync();
         await SharingAsync();
         await WslSharingAsync();
@@ -36,6 +37,7 @@ internal static class PaneStatusChecks
         var watched = await IdleQueriesPerMinuteAsync(true);
         var unwatched = await IdleQueriesPerMinuteAsync(false);
         Check(watched == 2 && unwatched == 12, $"An idle watched pane must query twice per minute and an unwatched pane every 5 s. Actual: {watched}, {unwatched}.");
+        await FileWatcherAsync();
         await RepositoriesAsync();
         Console.WriteLine($"Pane status checks passed native OSC metadata, URI boundaries, Git fixtures, shared repository queries, unchanged-result suppression, and watched scheduling (idle Git queries per minute: {watched} watched, {unwatched} unwatched).");
     }
@@ -274,38 +276,46 @@ internal static class PaneStatusChecks
     private static async Task WslSharingAsync()
     {
         var now = DateTimeOffset.UtcNow;
-        var discoveries = 0;
-        var queries = 0;
+        var located = new List<ShellDirectory>();
+        var queries = new List<ShellDirectory>();
         var repository = new GitRepository("/repo", "/repo/.git", "/repo/.git");
+        var branch = "main";
+        static GitResult Status(ShellDirectory directory, string branch) => Clean($"{directory.WslDistribution}:{directory.Path}:{branch}");
         var hub = new GitStatusHub((directory, _) =>
         {
-            Interlocked.Increment(ref queries);
-            Check(directory.Path == "/repo", "Shared WSL queries must target the canonical worktree.");
-            return Task.FromResult(Clean());
+            lock (queries) queries.Add(directory);
+            return Task.FromResult(Status(directory, branch));
         }, clock: () => now, locateWsl: directory =>
         {
-            Interlocked.Increment(ref discoveries);
+            lock (located) located.Add(directory);
             var found = directory.Path.StartsWith("/linked", StringComparison.Ordinal)
                 ? new GitRepository("/linked", "/repo/.git/worktrees/linked", "/repo/.git") : repository;
             return Task.FromResult(new GitRepositoryDiscovery(found, GitQueryState.Ready));
         });
         var path = new ShellDirectory("/repo/subdir", "Ubuntu");
-        var first = await hub.AcquireAsync(path);
-        var second = await hub.AcquireAsync(path);
-        Check(ReferenceEquals(first, second) && discoveries == 1, "Repeated WSL membership requests must share bounded discovery results.");
-        var sibling = await hub.AcquireAsync(new("/repo/other", "Ubuntu"));
-        Check(ReferenceEquals(first, sibling), "WSL subdirectories must share one repository status entry.");
-        await hub.Ensure(first, now)!;
-        Check(hub.Ensure(sibling, now) is null && queries == 1, "WSL panes must share one due status query.");
-        var linked = await hub.AcquireAsync(new("/linked/subdir", "Ubuntu"));
-        var distro = await hub.AcquireAsync(new("/repo/subdir", "Debian"));
-        Check(!ReferenceEquals(first, linked) && !ReferenceEquals(first, distro), "Linked worktrees and distributions must not share status.");
+        var root = new ShellDirectory("/repo", "Ubuntu");
+        var linkedRoot = new ShellDirectory("/linked", "Ubuntu");
+        var debianRoot = new ShellDirectory("/repo", "Debian");
+        (PaneStatusMonitor Pane, ShellDirectory Directory, ShellDirectory Worktree)[] panes =
+        [
+            (new(hub), path, root), (new(hub), path, root), (new(hub), new("/repo/other", "Ubuntu"), root),
+            (new(hub), new("/linked/subdir", "Ubuntu"), linkedRoot), (new(hub), new("/repo/subdir", "Debian"), debianRoot)
+        ];
+        bool AllShow(string expected)
+        {
+            foreach (var (pane, directory, _) in panes) pane.Refresh(directory, true, now);
+            return panes.All(entry => entry.Pane.Result == Status(entry.Worktree, expected));
+        }
+        await Until(() => AllShow("main"), "Each WSL pane must show the status of its own worktree and distribution.");
+        lock (queries) Check(queries.Count == 3 && queries.ToHashSet().SetEquals([root, linkedRoot, debianRoot]),
+            $"WSL panes must share one status query per worktree and distribution. Actual: {string.Join(", ", queries)}.");
+        lock (located) Check(located.Count(directory => directory == path) == 1, "WSL panes in one directory must share its repository lookup.");
         now += TimeSpan.FromSeconds(6);
         repository = repository with { GitDirectory = "/repo/.GIT", CommonDirectory = "/repo/.GIT" };
-        var replacement = await hub.AcquireAsync(path);
-        Check(!ReferenceEquals(first, replacement), "WSL metadata identity must remain case-sensitive and refresh after discovery expires.");
-        foreach (var entry in new[] { first, second, sibling, linked, distro, replacement }) hub.Release(entry);
-        Check(hub.EntryCount == 0, "WSL references must release all repository entries.");
+        branch = "replaced";
+        await Until(() => AllShow("replaced"), "Panes must follow WSL Git metadata that is replaced by a path differing only in case.");
+        foreach (var (pane, _, _) in panes) pane.Dispose();
+        Check(hub.EntryCount == 0, "Closed WSL panes must release all repository entries.");
         var pendingDiscovery = new TaskCompletionSource<GitRepositoryDiscovery>(TaskCreationOptions.RunContinuationsAsynchronously);
         var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var canceledHub = new GitStatusHub((_, _) => throw new Exception("A disposed pane must not query after discovery."),
@@ -317,7 +327,6 @@ internal static class PaneStatusChecks
         pendingDiscovery.SetResult(new(repository, GitQueryState.Ready));
         await Task.Delay(50);
         Check(canceledHub.EntryCount == 0, "A canceled shared discovery must release membership without querying or publishing.");
-        Console.WriteLine($"WSL sharing used {queries} status query for three pane references; cached repeat discovery used one lookup.");
     }
 
     private static async Task<int> IdleQueriesPerMinuteAsync(bool watched)
@@ -348,6 +357,7 @@ internal static class PaneStatusChecks
                 Console.WriteLine("Real Git fixtures skipped. Git 2.45 or newer is not installed.");
                 return;
             }
+            await QueriesOnlyReadAsync(provider);
             await Git(root, "init", "-b", "main");
             await Git(root, "config", "user.name", "AgentTerm Test");
             await Git(root, "config", "user.email", "test@example.invalid");
@@ -359,7 +369,7 @@ internal static class PaneStatusChecks
             Check(unborn.Snapshot is { Kind: GitBranchKind.Unborn, Staged: true, Lines.Added: 2, Lines.Deleted: 0 },  $"Unborn branches must compare staged content with the empty tree. Actual: {unborn}");
             await Git(root, "commit", "-qm", "initial");
             Check((await provider.QueryAsync(new(root), default)).Snapshot is { Branch: "main", Staged: false, Unstaged: false, Untracked: false, Lines.Added: 0 }, "A committed worktree must show a clean branch.");
-            await WatchedRepositoryAsync(provider, root, file);
+            await WatchedRepositoryAsync(provider, root);
             await File.WriteAllTextAsync(file, "one\nchanged\nextra\n");
             await Git(root, "add", "tracked.txt");
             await File.WriteAllTextAsync(file, "one\ntwo\n");
@@ -401,6 +411,98 @@ internal static class PaneStatusChecks
         }
     }
 
+    /// <summary>The index records each file's timestamp, so Git offers to rewrite it when a timestamp is new but the content is not.</summary>
+    private static async Task QueriesOnlyReadAsync(GitStatusProvider provider)
+    {
+        var root = Directory.CreateTempSubdirectory("agentterm-index-").FullName;
+        try
+        {
+            var main = Directory.CreateDirectory(Path.Combine(root, "main")).FullName;
+            await Git(main, "init", "-b", "main");
+            await Git(main, "config", "user.name", "AgentTerm Test");
+            await Git(main, "config", "user.email", "test@example.invalid");
+            await Git(main, "config", "core.autocrlf", "false");
+            await File.WriteAllTextAsync(Path.Combine(main, "text.txt"), "one\ntwo\n");
+            var images = Enumerable.Range(1, 21).Select(i => $"image {i}.bin").ToArray();
+            foreach (var image in images) await File.WriteAllBytesAsync(Path.Combine(main, image), [0, 1, 2, 3]);
+            await Git(main, "add", ".");
+            await Git(main, "commit", "-qm", "initial");
+            var linked = Path.Combine(root, "linked");
+            await Git(main, "worktree", "add", "-q", "-b", "linked", linked);
+            foreach (var worktree in new[] { main, linked })
+            {
+                var text = Path.Combine(worktree, "text.txt");
+                var binary = Path.Combine(worktree, "image 1.bin");
+                var gitDirectory = GitRepository.Locate(worktree)!.GitDirectory;
+                Directory.CreateDirectory(Path.Combine(worktree, "folder"));
+                Task<GitSnapshot?> Query(string state, string folder = "") => QueryReadsOnlyAsync(provider, Path.Combine(worktree, folder), gitDirectory, state);
+
+                foreach (var file in new[] { text, binary }) File.SetLastWriteTimeUtc(file, DateTime.UtcNow - TimeSpan.FromHours(1));
+                var touched = await Query("only new timestamps");
+                Check(touched is { Staged: false, Unstaged: false, Untracked: false } && touched.Lines == new GitLineChanges(0, 0, false),
+                    $"Files with a new timestamp and the same content must show as clean. Actual: {touched}");
+
+                await File.WriteAllTextAsync(text, "one\ntwo\nthree\n");
+                var edited = await Query("an edited file and new timestamps");
+                Check(edited is { Staged: false, Unstaged: true } && edited.Lines == new GitLineChanges(1, 0, false),
+                    $"An unchanged binary file must not show as a binary change beside a real edit. Actual: {edited}");
+
+                await Git(worktree, "add", "text.txt");
+                await File.WriteAllTextAsync(text, "one\ntwo\n");
+                var reverted = await Query("a staged edit that the worktree reverts");
+                Check(reverted is { Staged: true, Unstaged: true } && reverted.Lines == new GitLineChanges(0, 0, false),
+                    $"A staged edit that the worktree reverts must have no net lines. Actual: {reverted}");
+
+                await File.WriteAllBytesAsync(binary, [0, 9]);
+                Check((await Query("a changed binary file"))?.Lines is { Binary: true }, "A changed binary file must show as a binary change.");
+                foreach (var image in images) await File.WriteAllBytesAsync(Path.Combine(worktree, image), [0, 9]);
+                await Git(worktree, "add", "*.bin");
+                foreach (var image in images) await File.WriteAllBytesAsync(Path.Combine(worktree, image), [0, 1, 2, 3]);
+                Check((await Query("staged binary changes reverted on disk", "folder"))?.Lines is { Binary: false },
+                    "Reverted binary changes must not count across batches or from a subdirectory.");
+                await File.WriteAllBytesAsync(binary, [0, 7]);
+                Check((await Query("a staged binary file that changed again"))?.Lines is { Binary: true },
+                    "A staged binary file that the worktree changes again must show as a binary change.");
+                await Git(worktree, "config", "diff.relative", "true");
+                Check((await Query("a staged binary file under diff.relative", "folder"))?.Lines is { Binary: true },
+                    "A binary change must show from a subdirectory when the user's diffs use relative paths.");
+                await Git(worktree, "config", "--unset", "diff.relative");
+            }
+        }
+        finally
+        {
+            foreach (var path in Directory.EnumerateFiles(root, "*", SearchOption.AllDirectories)) File.SetAttributes(path, FileAttributes.Normal);
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static async Task<GitSnapshot?> QueryReadsOnlyAsync(GitStatusProvider provider, string directory, string gitDirectory, string state)
+    {
+        var index = Path.Combine(gitDirectory, "index");
+        var bytes = await File.ReadAllBytesAsync(index);
+        var written = File.GetLastWriteTimeUtc(index);
+        var locked = false;
+        var delivered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var watcher = new FileSystemWatcher(gitDirectory, "index.*");
+        watcher.Created += (_, change) =>
+        {
+            if (change.Name == "index.lock") locked = true;
+            else if (change.Name == "index.end") delivered.TrySetResult();
+        };
+        watcher.EnableRaisingEvents = true;
+        var result = await provider.QueryAsync(new(directory), default);
+        var end = Path.Combine(gitDirectory, "index.end");
+        await File.WriteAllTextAsync(end, "");
+        await delivered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        File.Delete(end);
+        Check(File.GetLastWriteTimeUtc(index) == written && bytes.SequenceEqual(File.ReadAllBytes(index)),
+            $"A status query must not rewrite the user's Git index. State: {state}.");
+        Check(!locked && !File.Exists(Path.Combine(gitDirectory, "index.lock")),
+            $"A status query must not lock the user's Git index, because the user's own Git command would then fail. State: {state}.");
+        Check(result.State == GitQueryState.Ready, $"A status query must succeed. State: {state}. Actual: {result.State}.");
+        return result.Snapshot;
+    }
+
     private static async Task NestedInitializationAsync(GitStatusProvider provider, string root, string child)
     {
         var hub = new GitStatusHub(provider.QueryAsync);
@@ -422,21 +524,58 @@ internal static class PaneStatusChecks
         Check(hub.EntryCount == 0, "Real nested entries must release all watchers.");
     }
 
-    private static async Task WatchedRepositoryAsync(GitStatusProvider provider, string root, string file)
+    private static async Task FileWatcherAsync()
     {
-        var queries = 0;
-        var hub = new GitStatusHub((directory, cancellation) => { Interlocked.Increment(ref queries); return provider.QueryAsync(directory, cancellation); });
+        var root = Directory.CreateTempSubdirectory("agentterm-watch-").FullName;
+        try
+        {
+            var head = Path.Combine(Directory.CreateDirectory(Path.Combine(root, ".git")).FullName, "HEAD");
+            var file = Path.Combine(root, "tracked.txt");
+            GitResult Disk() => Clean(File.ReadAllText(head) + " " + File.ReadAllText(file));
+            File.WriteAllText(head, "main");
+            File.WriteAllText(file, "original");
+            var now = DateTimeOffset.UtcNow;
+            var hub = new GitStatusHub((_, _) => Task.FromResult(Disk()), clock: () => now);
+            var directory = new ShellDirectory(root);
+            using var monitor = new PaneStatusMonitor(hub);
+            await Until(() => { monitor.Refresh(directory, true, now); return monitor.Result == Clean("main original"); }, "A new pane must show its repository.");
+            var shared = await hub.AcquireAsync(directory);
+            var later = now + TimeSpan.FromSeconds(29);
+            Check(!hub.NeedsRefresh(shared, later), "A quiet repository must be watched instead of polled every few seconds.");
+            hub.Release(shared);
+
+            File.WriteAllText(file, "edited");
+            await Until(() => { monitor.Refresh(directory, true, later); return monitor.Result == Clean("main edited"); },
+                "An edit on disk must reach the pane through the file watcher.");
+
+            now = later;
+            later += TimeSpan.FromSeconds(29);
+            // Git replaces HEAD by renaming its lock file.
+            File.WriteAllText(head + ".lock", "other");
+            File.Move(head + ".lock", head, overwrite: true);
+            await Until(() => { monitor.Refresh(directory, true, later); return monitor.Result == Clean("other edited"); },
+                "A branch switch must reach the pane through the file watcher.");
+        }
+        finally
+        {
+            Directory.Delete(root, recursive: true);
+        }
+    }
+
+    private static async Task WatchedRepositoryAsync(GitStatusProvider provider, string root)
+    {
+        var hub = new GitStatusHub(provider.QueryAsync);
         var child = Directory.CreateDirectory(Path.Combine(root, "watched")).FullName;
+        // An index older than its files makes git status want to rewrite it, which the pane's queries must not do.
+        File.SetLastWriteTimeUtc(Path.Combine(root, ".git", "index"), DateTime.UtcNow - TimeSpan.FromHours(1));
+        var now = DateTimeOffset.UtcNow;
         using (var monitor = new PaneStatusMonitor(hub))
         {
-            await Until(() => { monitor.Refresh(new(child), true, DateTimeOffset.UtcNow); return monitor.Result.State == GitQueryState.Ready; }, "A watched repository must report Git.");
+            await Until(() => { monitor.Refresh(new(child), true, now); return monitor.Result.State == GitQueryState.Ready; }, "A watched repository must report Git.");
             await Task.Delay(1000);
-            monitor.Refresh(new(child), true, DateTimeOffset.UtcNow);
-            Check(queries == 1, $"Git's own queries must not mark the repository stale. Queries: {queries}.");
-            await File.AppendAllTextAsync(file, "edited\n");
-            await Until(() => { monitor.Refresh(new(child), true, DateTimeOffset.UtcNow); return monitor.Result.Snapshot?.Unstaged == true; }, "Working tree edits must refresh Git without waiting for the fallback interval.");
-            await Git(root, "checkout", "--", "tracked.txt");
-            await Until(() => { monitor.Refresh(new(child), true, DateTimeOffset.UtcNow); return monitor.Result.Snapshot?.Unstaged == false; }, "Restoring files must refresh Git.");
+            var shared = await hub.AcquireAsync(new(child));
+            Check(!hub.NeedsRefresh(shared, now + TimeSpan.FromSeconds(29)), "Git's own queries must not mark the repository stale.");
+            hub.Release(shared);
         }
         Check(hub.EntryCount == 0, "Closing the last pane must stop watching the repository.");
         Directory.Delete(child);

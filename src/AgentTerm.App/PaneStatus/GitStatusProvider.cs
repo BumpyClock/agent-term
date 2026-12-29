@@ -40,23 +40,24 @@ internal sealed class GitStatusProvider
                     return new(GitQueryState.Unavailable);
                 return new(status.Error.Contains("not a git repository", StringComparison.OrdinalIgnoreCase) ? GitQueryState.NoRepository : GitQueryState.Failed);
             }
-            var snapshot = GitStatusParser.ParseStatus(status.Output);
-            if (!snapshot.Conflicts)
+            var (snapshot, changes) = GitStatusParser.ParseStatus(status.Output);
+            if (snapshot.Conflicts) return new(GitQueryState.Ready, snapshot);
+            if (changes.Count == 0) return new(GitQueryState.Ready, snapshot with { Lines = new(0, 0, false) });
+
+            var baseline = "HEAD";
+            if (snapshot.Kind == GitBranchKind.Unborn)
             {
-                var baseline = "HEAD";
-                if (snapshot.Kind == GitBranchKind.Unborn)
-                {
-                    var tree = await RunAsync(directory, ["hash-object", "-t", "tree", "--stdin"], deadline.Token).ConfigureAwait(false);
-                    if (tree.Code != 0) return new(GitQueryState.Failed);
-                    baseline = tree.Output.Trim();
-                    if (baseline.Length is not (40 or 64) || !baseline.All(char.IsAsciiHexDigit)) return new(GitQueryState.Failed);
-                }
-                // The root pathspec includes the whole worktree, even when this pane is in a subdirectory.
-                var diff = await RunAsync(directory, ["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", baseline, "--", ":/"], deadline.Token).ConfigureAwait(false);
-                if (diff.Code != 0) return new(GitQueryState.Failed);
-                snapshot = snapshot with { Lines = GitStatusParser.ParseLines(diff.Output) };
+                var tree = await RunAsync(directory, ["hash-object", "-t", "tree", "--stdin"], deadline.Token).ConfigureAwait(false);
+                if (tree.Code != 0) return new(GitQueryState.Failed);
+                baseline = tree.Output.Trim();
+                if (baseline.Length is not (40 or 64) || !baseline.All(char.IsAsciiHexDigit)) return new(GitQueryState.Failed);
             }
-            return new(GitQueryState.Ready, snapshot);
+            var diff = await RunAsync(directory, ["diff", "--numstat", "-z", "--no-ext-diff", "--no-textconv", "--no-renames", "--no-relative", baseline, "--", ":/"], deadline.Token).ConfigureAwait(false);
+            if (diff.Code != 0) return new(GitQueryState.Failed);
+            var (lines, toCompare) = GitStatusParser.ParseLines(diff.Output, changes);
+            if (!lines.Binary && toCompare.Count > 0)
+                lines = lines with { Binary = !await MatchHeadAsync(directory, toCompare, deadline.Token).ConfigureAwait(false) };
+            return new(GitQueryState.Ready, snapshot with { Lines = lines });
         }
         catch (OperationCanceledException) when (!cancellation.IsCancellationRequested) { return new(GitQueryState.TimedOut); }
         catch (Win32Exception) { return new(GitQueryState.Unavailable); }
@@ -65,6 +66,21 @@ internal sealed class GitStatusProvider
             Debug.WriteLine($"Pane Git query failed: {exception.Message}");
             return new(GitQueryState.Failed);
         }
+    }
+
+    private static async Task<bool> MatchHeadAsync(ShellDirectory directory, List<(string Path, string Head)> files, CancellationToken cancellation)
+    {
+        var root = await RunAsync(directory, ["rev-parse", "--show-toplevel"], cancellation).ConfigureAwait(false);
+        if (root.Code != 0) throw new IOException("Could not locate the Git worktree.");
+        var worktree = directory with { Path = root.Output.TrimEnd('\r', '\n') };
+        foreach (var batch in files.Chunk(20))
+        {
+            var hashes = await RunAsync(worktree, ["hash-object", "--", .. batch.Select(file => file.Path)], cancellation).ConfigureAwait(false);
+            var ids = hashes.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries);
+            if (hashes.Code != 0 || ids.Length != batch.Length) throw new IOException("Could not compare Git binary changes.");
+            if (!ids.SequenceEqual(batch.Select(file => file.Head))) return false;
+        }
+        return true;
     }
 
     private static async Task<(int Code, string Output, string Error)> RunAsync(ShellDirectory directory, string[] arguments, CancellationToken cancellation)
@@ -90,7 +106,8 @@ internal sealed class GitStatusProvider
                 "-u", "GIT_DIR", "-u", "GIT_WORK_TREE", "-u", "GIT_INDEX_FILE", "LC_ALL=C", "GIT_TERMINAL_PROMPT=0", "git" })
                 info.ArgumentList.Add(value);
         }
-        foreach (var value in new[] { "--no-pager", "--no-optional-locks", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-C", directory.Path })
+        // git diff ignores --no-optional-locks. It locks and rewrites the user's index unless diff.autoRefreshIndex is off.
+        foreach (var value in new[] { "--no-pager", "--no-optional-locks", "--no-lazy-fetch", "-c", "core.fsmonitor=false", "-c", "diff.autoRefreshIndex=false", "-C", directory.Path })
             info.ArgumentList.Add(value);
         foreach (var value in arguments) info.ArgumentList.Add(value);
         using var process = new Process { StartInfo = info };
