@@ -6,6 +6,7 @@ internal static class InputGapChecks
 {
     internal static void Run()
     {
+        if (OperatingSystem.IsWindows()) CheckWindowsLayout();
         using var terminal = new GhosttyTerminal();
         var keyboard = new TerminalKeyboardInput();
         var enter = new TerminalKeyboardInput.PhysicalKey(0x1C, false);
@@ -14,8 +15,21 @@ internal static class InputGapChecks
         const TerminalModifiers locks = TerminalModifiers.CapsLock | TerminalModifiers.NumLock;
         const TerminalModifiers altGr = TerminalModifiers.Control | TerminalModifiers.Alt | TerminalModifiers.AltRight;
         const TerminalModifiers consumed = TerminalModifiers.Control | TerminalModifiers.Alt;
+        const TerminalModifiers numLock = TerminalModifiers.NumLock;
+        var keypadOne = new TerminalKeyboardInput.PhysicalKey(0x4F, false);
+        var keypadDecimal = new TerminalKeyboardInput.PhysicalKey(0x53, false);
+
+        Equal("\u001bA", Encode(0x41, new(0x1E, false), TerminalModifiers.Alt | TerminalModifiers.Shift),
+            "Layout-free shortcuts still synthesize shifted text");
+        Equal(",", Encode(0x6E, keypadDecimal, numLock, text: ",", layout: ','), "Numeric keypad honors the layout decimal");
+        terminal.Write("\x1b[>5u"u8);
+        Equal("\x1b[55:47;6u", Encode(0x37, new(0x08, false), TerminalModifiers.Control | TerminalModifiers.Shift,
+            text: "/", layout: '7'), "Kitty reports the layout's Shift+7, not US punctuation");
+        terminal.Write("\x1b[<u"u8);
 
         terminal.Write("\x1b[>1u"u8);
+        Equal("1", Encode(0x61, keypadOne, numLock, text: "1", layout: '1'), "Kitty numeric keypad text");
+        Equal(",", Encode(0x6E, keypadDecimal, numLock, text: ",", layout: ','), "Kitty localized keypad decimal");
         var digit = new TerminalKeyboardInput.PhysicalKey(0x02, false);
         keyboard.KeyDown(digit, 0x31, TerminalModifiers.Shift, false, TerminalKeyboardInput.Route.Text, layoutCodepoint: '1');
         var bang = keyboard.PendingAscii(digit, '!')!.Value;
@@ -42,11 +56,19 @@ internal static class InputGapChecks
         Equal("\r", Encode(0x0D, enter), "Main Enter in legacy mode");
         Equal("\r", Encode(0x0D, keypadEnter), "Keypad Enter in legacy mode");
         terminal.Write("\x1b[?66h\x1b[?1035l"u8);
+        Equal("\x1bOq", Encode(0x61, keypadOne, numLock, text: "1", layout: '1'), "Application mode wins over keypad text");
+        Equal("\x1bOn", Encode(0x6E, keypadDecimal, numLock, text: ",", layout: ','), "Application keypad decimal");
         Equal("\x1bOM", Encode(0x0D, keypadEnter), "Application keypad Enter");
         Equal("\r", Encode(0x0D, enter), "Main Enter remains distinct from application keypad Enter");
         terminal.Write("\x1b[?1035h"u8);
         Equal("\r", Encode(0x0D, keypadEnter, TerminalModifiers.NumLock), "NumLock overrides application keypad mode");
         terminal.Write("\x1b[?66l\x1b[>15u"u8);
+        Equal("\x1b[57400;129u", Encode(0x61, keypadOne, numLock, text: "1", layout: '1'),
+            "Kitty report-all keeps keypad identity with translated text");
+        Equal("\x1b[57400;129:2u", Encode(0x61, keypadOne, numLock, TerminalKeyAction.Repeat, "1", '1'),
+            "Kitty keypad repeat keeps the lock state and physical key");
+        Equal("\x1b[57400::49;129:3u", Encode(0x61, keypadOne, numLock, TerminalKeyAction.Release),
+            "Kitty keypad release retains the base alternate without translated text");
         Equal("\x1b[57414u", Encode(0x0D, keypadEnter), "Kitty keypad Enter identity");
         Equal("\x1b[13u", Encode(0x0D, enter), "Kitty main Enter identity");
         Equal("\x1b[57414;1:2u", Encode(0x0D, keypadEnter, action: TerminalKeyAction.Repeat), "Keypad repeat identity");
@@ -100,6 +122,41 @@ internal static class InputGapChecks
             terminal.EncodeKey(key, mods, action, text, physical.ScanCode, physical.Extended, layoutCodepoint: layout);
         byte[] Route(TerminalKeyboardInput.KeyEvent key) => terminal.EncodeKey(key.Key, key.Modifiers, key.Action,
             key.Text, key.Physical.ScanCode, key.Physical.Extended, key.ConsumedModifiers, key.LayoutCodepoint);
+    }
+
+    private static void CheckWindowsLayout()
+    {
+        using var terminal = new GhosttyTerminal();
+        const TerminalModifiers ctrlShift = TerminalModifiers.Control | TerminalModifiers.Shift;
+        const TerminalModifiers altShift = TerminalModifiers.Alt | TerminalModifiers.Shift;
+        const TerminalModifiers numLock = TerminalModifiers.NumLock;
+        if (TerminalKeyboardLayout.Translate(0x0D, 0x1C, ctrlShift, direct: true).Text is not null ||
+            TerminalKeyboardLayout.Translate(0x41, 0x1E, TerminalModifiers.Control | TerminalModifiers.Alt |
+                TerminalModifiers.AltRight, direct: false).Text is not null)
+            throw new InvalidOperationException("Direct controls and native AltGr text must not synthesize layout text.");
+
+        if (!TerminalKeyboardLayout.IsStandardUsLayout()) return;
+        terminal.Write("\x1b[>1u"u8);
+        Equal("1", Direct(0x61, 0x4F, numLock), "Windows keypad digit");
+        Equal("+", Direct(0x6B, 0x4E, numLock), "Windows keypad add");
+        Equal("-", Direct(0x6D, 0x4A, numLock), "Windows keypad subtract");
+        Equal("*", Direct(0x6A, 0x37, numLock), "Windows keypad multiply");
+        Equal("/", Direct(0x6F, 0x35, numLock, extended: true), "Windows keypad divide");
+        Equal(".", Direct(0x6E, 0x53, numLock), "Windows US keypad decimal");
+        terminal.Write("\x1b[<u"u8);
+        Equal("\u001bA", Direct(0x41, 0x1E, altShift), "Alt+Shift+A");
+        Equal("\u001bA", Direct(0x41, 0x1E, TerminalModifiers.Alt | TerminalModifiers.CapsLock), "Alt+A under CapsLock");
+        Equal("\u001ba", Direct(0x41, 0x1E, altShift | TerminalModifiers.CapsLock), "Shift inverts CapsLock");
+        Equal("\x1b[97;6u", Direct(0x41, 0x1E, ctrlShift), "Ctrl+Shift+A is distinct from Ctrl+A");
+        terminal.Write("\x1b[>5u"u8);
+        Equal("\x1b[97:65;6u", Direct(0x41, 0x1E, ctrlShift), "Kitty shifted alternate");
+        Equal("\x1b[49:33;6u", Direct(0x31, 0x02, ctrlShift), "Kitty shifted punctuation");
+
+        byte[] Direct(uint key, uint scan, TerminalModifiers mods, bool extended = false)
+        {
+            var (codepoint, text) = TerminalKeyboardLayout.Translate(key, scan, mods, direct: true);
+            return terminal.EncodeKey(key, mods, TerminalKeyAction.Press, text, scan, extended, layoutCodepoint: codepoint);
+        }
     }
 
     private static void Equal(string expected, byte[] actual, string description)

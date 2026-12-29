@@ -1239,14 +1239,14 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             var special = virtualKey is < 0x20 or (>= 0x21 and <= 0x2F) or (>= 0x60 and <= 0x87 and not 0x6C)
                 or 0x5D or 0x90 or 0x91 || IsSidedModifier(key);
             var direct = special || (mods & TerminalModifiers.Super) != 0 || (!altGr && (mods & ctrlAlt) != 0);
-            var layoutCodepoint = TerminalKeyboardLayout.UnshiftedCodepoint(virtualKey, physical.ScanCode);
+            var (layoutCodepoint, layoutText) = TerminalKeyboardLayout.Translate(virtualKey, physical.ScanCode, rawMods, direct);
             var action = _keyboard.KeyDown(physical, virtualKey, rawMods, status.WasKeyDown,
                 direct ? TerminalKeyboardInput.Route.Direct : TerminalKeyboardInput.Route.Text, layoutCodepoint);
             _textKey = direct ? null : physical;
             if (direct)
             {
                 e.Handled = true;
-                ForwardKey(session, new(virtualKey, rawMods, action, null, physical, TerminalModifiers.None, layoutCodepoint));
+                ForwardKey(session, new(virtualKey, rawMods, action, layoutText, physical, TerminalModifiers.None, layoutCodepoint));
                 RefreshLocalInput(session);
             }
         }

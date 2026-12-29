@@ -64,13 +64,11 @@ public sealed partial class GhosttyTerminal
         if (action != TerminalKeyAction.Release && layoutCodepoint is { } layout)
             (_pressedLayoutCodepoints ??= [])[identity] = layout;
 
-        if (string.IsNullOrEmpty(text) && asciiCodepoint != 0 && action != TerminalKeyAction.Release &&
+        if (string.IsNullOrEmpty(text) && layoutCodepoint is null && asciiCodepoint != 0 && action != TerminalKeyAction.Release &&
             (modifiers & (TerminalModifiers.Control | TerminalModifiers.Alt)) != 0)
         {
-            // Shortcut keydowns may arrive without a Windows character event.
-            var logical = layoutCodepoint ?? asciiCodepoint;
-            text = layoutCodepoint is not null ? char.ConvertFromUtf32((int)logical) :
-                (shifted ? GetShiftedAscii((char)logical) : (char)logical).ToString();
+            char logical = (char)asciiCodepoint;
+            text = (shifted ? GetShiftedAscii(logical) : logical).ToString();
         }
 
         if (_keyEncoder is null)
@@ -97,7 +95,7 @@ public sealed partial class GhosttyTerminal
         {
             byte kittyFlags = 0;
             ThrowIfFailed(RenderNative.ghostty_terminal_get(_handle, 8, &kittyFlags), "Could not read native keyboard protocol flags.");
-            // libghostty-vt 1.0.1's legacy Ctrl/fixterms/modifyOtherKeys paths
+            // libghostty-vt's legacy Ctrl/fixterms/modifyOtherKeys paths
             // use raw mods even when text translation consumed Ctrl/Alt. Keep
             // raw data in routing and Kitty, and normalize only this boundary.
             // Remove when a pinned native update passes InputGapChecks without it.
@@ -125,6 +123,10 @@ public sealed partial class GhosttyTerminal
                 if (result != NativeResult.OutOfSpace)
                 {
                     ThrowIfFailed(result, encodeError);
+                    // The native numeric keypad table hardcodes a dot. Keep its
+                    // application and Kitty sequences, but honor the layout's decimal.
+                    if (key == InputNative.Key.NumpadDecimal && written == 1 && buffer[0] == '.' && utf8.Length != 0)
+                        return utf8;
                     return buffer[..checked((int)written)].ToArray();
                 }
 
