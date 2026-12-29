@@ -18,7 +18,6 @@ internal sealed class TerminalKeyboardInput
     private readonly record struct PressedKey(uint Key, TerminalModifiers Modifiers, TerminalKeyAction Action,
         Route Route, uint? LayoutCodepoint, bool Forwarded, bool CharacterPending)
     {
-        // Only AltGr routes Ctrl+Alt through Windows text translation.
         internal TerminalModifiers ConsumedModifiers => Route == Route.Text
             ? Modifiers & (TerminalModifiers.Shift | TerminalModifiers.Control | TerminalModifiers.Alt)
             : TerminalModifiers.None;

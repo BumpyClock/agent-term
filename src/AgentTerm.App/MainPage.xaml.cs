@@ -838,18 +838,14 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         (uint)Terminal.CellWidth, (uint)Terminal.CellHeight,
         (float)(Terminal.XamlRoot?.RasterizationScale ?? 1));
 
-    private bool SendApplicationMouse(Point point, TerminalMouseAction action, TerminalMouseButton? button, TerminalModifiers? capturedModifiers = null)
+    private bool SendApplicationMouse(Point point, TerminalMouseAction action, TerminalMouseButton? button, TerminalModifiers modifiers)
     {
         if (_state != SessionState.Running || _session is not { } session) return false;
         var geometry = Terminal.Geometry;
         var position = action == TerminalMouseAction.Press && button is not (TerminalMouseButton.WheelUp or TerminalMouseButton.WheelDown
             or TerminalMouseButton.WheelLeft or TerminalMouseButton.WheelRight)
             ? geometry.ToFrame(point) : geometry.ToFrameClamped(point);
-        var modifiers = capturedModifiers ?? Modifiers();
-        if (!_pointerMode.ShiftCapture && action == TerminalMouseAction.Release &&
-            button is { } released && _applicationMouseButtons.Contains(released))
-            modifiers &= ~TerminalModifiers.Shift;
-        if (!_pointerMode.ReportsMouse(modifiers)) return false;
+        if (action != TerminalMouseAction.Release && !_pointerMode.ReportsMouse(modifiers)) return false;
         var mouse = new TerminalMouseEvent(action, button, modifiers, (float)position.X, (float)position.Y);
         var mouseGeometry = MouseGeometry();
         var displayed = _presentedFrame;
@@ -874,7 +870,6 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         if (_state == SessionState.Running && _session is { } session)
         {
             var modifiers = Modifiers();
-            if (!_pointerMode.ShiftCapture) modifiers &= ~TerminalModifiers.Shift;
             var position = _applicationMousePosition;
             var geometry = MouseGeometry();
             var displayed = _presentedFrame;

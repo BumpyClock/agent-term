@@ -30,7 +30,6 @@ internal static class TerminalKeyboardLayout
             return (codepoint, null);
 
         // Windows supplies a navigation VK instead of a keypad digit when NumLock is off.
-        // Ctrl and Alt belong to the encoder, not Windows character translation.
         if ((modifiers & (TerminalModifiers.Shift | TerminalModifiers.CapsLock | TerminalModifiers.NumLock)) == 0)
             return (codepoint, unshifted?.ToString());
 

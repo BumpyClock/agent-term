@@ -80,7 +80,6 @@ public sealed partial class GhosttyTerminal
         return bytes;
     }
 
-    /// <summary>Returns false only when libghostty requires user confirmation. No bytes are returned on rejection.</summary>
     internal unsafe bool TryEncodeClipboardPaste(string text, out byte[] bytes, bool allowUnsafe = false)
     {
         ThrowIfDisposed();
@@ -101,7 +100,6 @@ public sealed partial class GhosttyTerminal
             {
                 var mimeString = new EffectsNative.GhosttyString { Ptr = mimePointer, Length = (nuint)mime.Length };
                 var reader = new PasteReader { Data = textPointer, Length = (nuint)utf8.Length };
-                delegate* unmanaged[Cdecl]<PasteReader*, EffectsNative.GhosttyString, EffectsNative.GhosttyWriter, byte> readText = &ReadPasteText;
                 var request = new EffectsNative.PasteRequest
                 {
                     Size = (nuint)sizeof(EffectsNative.PasteRequest),
@@ -109,8 +107,8 @@ public sealed partial class GhosttyTerminal
                     Source = EffectsNative.PasteSourceClipboard,
                     Mimes = &mimeString,
                     MimesLength = 1,
-                    ReaderFunction = (IntPtr)readText,
-                    ReaderUserdata = (IntPtr)(&reader),
+                    ReaderFunction = &ReadPasteText,
+                    ReaderUserdata = &reader,
                     AllowUnsafe = allowUnsafe ? (byte)1 : (byte)0,
                 };
                 result = EffectsNative.ghostty_terminal_paste(_handle, &request, &pasted);
@@ -132,7 +130,6 @@ public sealed partial class GhosttyTerminal
         }
         finally
         {
-            // Keep earlier replies queued and prevent any paste bytes from being sent a second time.
             _responses.RemoveRange(before, _responses.Count - before);
         }
     }
@@ -424,8 +421,8 @@ public sealed partial class GhosttyTerminal
             internal int Source;
             internal GhosttyString* Mimes;
             internal nuint MimesLength;
-            internal IntPtr ReaderFunction;
-            internal IntPtr ReaderUserdata;
+            internal delegate* unmanaged[Cdecl]<PasteReader*, GhosttyString, GhosttyWriter, byte> ReaderFunction;
+            internal PasteReader* ReaderUserdata;
             internal byte AllowUnsafe;
         }
 
