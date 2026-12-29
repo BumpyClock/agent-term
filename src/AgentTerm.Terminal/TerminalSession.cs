@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text;
 using AgentTerm.Agents;
 
@@ -419,7 +420,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     public void Resize(ushort columns, ushort rows, uint cellWidthPx = 0, uint cellHeightPx = 0)
     {
         bool stopped, widthChanged;
-        using (_gate.Enter())
+        using (EnterWithCursorSettled())
         {
             ThrowIfClosed();
             _terminal.Resize(columns, rows, cellWidthPx, cellHeightPx);
@@ -440,6 +441,33 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
             if (!_reanchorInFlight) SendReanchor();
         }
     }
+
+    // The console host asks for the cursor (CSI 6n) when a program reads it, then sends the answer back as an absolute
+    // move. A resize between our answer and that move applies the old cell to the new width, which loses the cursor and
+    // misplaces the prompt. The move can span reads, and a program's own query may get no move.
+    private static readonly TimeSpan CursorEchoLimit = TimeSpan.FromMilliseconds(50);
+    private readonly ManualResetEventSlim _cursorSettled = new(true);
+    private long _cursorAnswered;
+
+    private TerminalGate.Scope EnterWithCursorSettled()
+    {
+        var started = Stopwatch.GetTimestamp();
+        while (true)
+        {
+            var scope = _gate.Enter();
+            if (_cursorSettled.IsSet) return scope;
+            var remaining = CursorEchoLimit - Stopwatch.GetElapsedTime(Math.Min(started, _cursorAnswered));
+            if (remaining <= TimeSpan.Zero)
+            {
+                _cursorSettled.Set();
+                return scope;
+            }
+            scope.Dispose();
+            _cursorSettled.Wait(remaining);
+        }
+    }
+
+    private static bool IsCursorReport(ReadOnlySpan<byte> reply) => reply is [27, (byte)'[', >= (byte)'0' and <= (byte)'9', .., (byte)'R'];
 
     private const int ReanchorAttemptLimit = 4;
     private static readonly byte[] ReanchorChord = Encoding.ASCII.GetBytes("\u001b[24;6~");
@@ -543,9 +571,14 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
                 _stream.Write(bytes.Span[..length]);
                 if (redraw.HasValue && _prompt.State != ShellPromptState.Ready)
                     _progress.Sample(_terminal, DateTimeOffset.UtcNow, _prompt.State == ShellPromptState.Executing);
+                if (!_cursorSettled.IsSet && _terminal.AtSequenceBoundary()) _cursorSettled.Set();
                 foreach (var reply in _terminal.TakeResponses())
                 {
-                    if (_disposeTask is null) _connection.SendReply(reply);
+                    if (_disposeTask is not null) continue;
+                    _connection.SendReply(reply);
+                    if (!IsCursorReport(reply)) continue;
+                    _cursorAnswered = Stopwatch.GetTimestamp();
+                    _cursorSettled.Reset();
                 }
             }
             bytes = bytes[length..];

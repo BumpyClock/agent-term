@@ -61,6 +61,14 @@ public sealed partial class GhosttyTerminal : IDisposable
         catch { DisposeHost(); _handle.Dispose(); throw; }
     }
 
+    internal unsafe bool AtSequenceBoundary()
+    {
+        byte ground;
+        ThrowIfFailed(RenderNative.ghostty_terminal_get(_handle, (int)TerminalData.VtGround, &ground),
+            "Could not read terminal parser state.");
+        return ground != 0;
+    }
+
     /// <summary>Feeds raw VT bytes into the terminal state machine.</summary>
     public unsafe void Write(ReadOnlySpan<byte> data)
     {
