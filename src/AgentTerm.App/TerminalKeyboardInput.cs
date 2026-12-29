@@ -16,7 +16,13 @@ internal sealed class TerminalKeyboardInput
         modifiers & (TerminalModifiers.Shift | TerminalModifiers.Control | TerminalModifiers.Alt | TerminalModifiers.Super);
 
     private readonly record struct PressedKey(uint Key, TerminalModifiers Modifiers, TerminalKeyAction Action,
-        Route Route, TerminalModifiers ConsumedModifiers, uint? LayoutCodepoint, bool Forwarded, bool CharacterPending);
+        Route Route, uint? LayoutCodepoint, bool Forwarded, bool CharacterPending)
+    {
+        // Only AltGr routes Ctrl+Alt through Windows text translation.
+        internal TerminalModifiers ConsumedModifiers => Route == Route.Text
+            ? Modifiers & (TerminalModifiers.Shift | TerminalModifiers.Control | TerminalModifiers.Alt)
+            : TerminalModifiers.None;
+    }
 
     private readonly Dictionary<PhysicalKey, PressedKey> _pressed = [];
     private (PhysicalKey Key, char Value)? _highSurrogate;
@@ -28,7 +34,7 @@ internal sealed class TerminalKeyboardInput
         _pressed.TryGetValue(physical, out var key) && key.Forwarded;
 
     internal TerminalKeyAction KeyDown(PhysicalKey physical, uint key, TerminalModifiers modifiers, bool wasDown,
-        Route route, TerminalModifiers consumedModifiers = TerminalModifiers.None, uint? layoutCodepoint = null)
+        Route route, uint? layoutCodepoint = null)
     {
         bool held = _pressed.TryGetValue(physical, out var previous);
         // A key already delivered to the application must finish there even if
@@ -37,7 +43,7 @@ internal sealed class TerminalKeyboardInput
         if (route != Route.Text) DiscardPartialText();
         bool forwarded = wasDown && held && previous.Forwarded;
         var action = forwarded ? TerminalKeyAction.Repeat : TerminalKeyAction.Press;
-        _pressed[physical] = new PressedKey(key, modifiers, action, route, consumedModifiers, layoutCodepoint,
+        _pressed[physical] = new PressedKey(key, modifiers, action, route, layoutCodepoint,
             forwarded || route == Route.Direct, route == Route.Text);
         return action;
     }

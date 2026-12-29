@@ -15,6 +15,30 @@ internal static class InputGapChecks
         const TerminalModifiers altGr = TerminalModifiers.Control | TerminalModifiers.Alt | TerminalModifiers.AltRight;
         const TerminalModifiers consumed = TerminalModifiers.Control | TerminalModifiers.Alt;
 
+        terminal.Write("\x1b[>1u"u8);
+        var digit = new TerminalKeyboardInput.PhysicalKey(0x02, false);
+        keyboard.KeyDown(digit, 0x31, TerminalModifiers.Shift, false, TerminalKeyboardInput.Route.Text, layoutCodepoint: '1');
+        var bang = keyboard.PendingAscii(digit, '!')!.Value;
+        Equal("!", Route(bang), "Kitty disambiguation preserves shifted punctuation");
+        keyboard.KeyDown(digit, 0x31, TerminalModifiers.Shift, true, TerminalKeyboardInput.Route.Text, layoutCodepoint: '1');
+        Equal("!", Route(keyboard.PendingAscii(digit, '!')!.Value), "Held shifted punctuation repeats as text");
+        var release = keyboard.KeyUp(digit, TerminalModifiers.Shift)!.Value;
+        Equal("", Route(release), "Kitty disambiguation alone does not report releases");
+        keyboard.KeyDown(letter, 0x51, TerminalModifiers.Shift | TerminalModifiers.ShiftRight, false,
+            TerminalKeyboardInput.Route.Text, layoutCodepoint: 'q');
+        Equal("Q", Route(keyboard.Text(letter, "Q")!.Value), "Native text preserves right Shift");
+        keyboard.KeyUp(letter, TerminalModifiers.None);
+        keyboard.KeyDown(letter, 0x51, altGr | TerminalModifiers.Shift, false,
+            TerminalKeyboardInput.Route.Text, 'q');
+        Equal("Ω", Route(keyboard.Text(letter, "Ω")!.Value), "Shift and AltGr can translate one character together");
+        keyboard.KeyUp(letter, TerminalModifiers.None);
+        Equal("\x1b[13;2u", Encode(0x0D, enter, TerminalModifiers.Shift), "Shift+Enter remains a modified key");
+        terminal.Write("\x1b[<u\x1b[>15u"u8);
+        Equal("\x1b[49:33;2u", Route(bang), "Kitty report-all retains Shift and the shifted alternate");
+        Equal("\x1b[49;2:3u", Route(release), "Kitty release retains the physical digit and Shift");
+        terminal.Write("\x1b[<u"u8);
+        Equal("!", Route(bang), "Legacy shifted punctuation remains text");
+
         Equal("\r", Encode(0x0D, enter), "Main Enter in legacy mode");
         Equal("\r", Encode(0x0D, keypadEnter), "Keypad Enter in legacy mode");
         terminal.Write("\x1b[?66h\x1b[?1035l"u8);
@@ -40,7 +64,7 @@ internal static class InputGapChecks
         if (TerminalKeyboardInput.ShortcutModifiers(locks | TerminalModifiers.Control | TerminalModifiers.ControlRight)
             != TerminalModifiers.Control) throw new InvalidOperationException("Locks and modifier side must not change shortcut matching.");
 
-        keyboard.KeyDown(letter, 0x51, altGr, false, TerminalKeyboardInput.Route.Text, consumed, 'q');
+        keyboard.KeyDown(letter, 0x51, altGr, false, TerminalKeyboardInput.Route.Text, 'q');
         var altGrText = keyboard.Text(letter, "@")!.Value;
         // Kitty preserves actual modifiers, while native consumed-mods determines text routing.
         Equal("\x1b[113;7u", Route(altGrText), "Kitty AltGr retains raw modifier state");

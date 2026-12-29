@@ -1225,8 +1225,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             var direct = special || (mods & TerminalModifiers.Super) != 0 || (!altGr && (mods & ctrlAlt) != 0);
             var layoutCodepoint = TerminalKeyboardLayout.UnshiftedCodepoint(virtualKey, physical.ScanCode);
             var action = _keyboard.KeyDown(physical, virtualKey, rawMods, status.WasKeyDown,
-                direct ? TerminalKeyboardInput.Route.Direct : TerminalKeyboardInput.Route.Text,
-                !direct && altGr ? ctrlAlt : TerminalModifiers.None, layoutCodepoint);
+                direct ? TerminalKeyboardInput.Route.Direct : TerminalKeyboardInput.Route.Text, layoutCodepoint);
             _textKey = direct ? null : physical;
             if (direct)
             {
