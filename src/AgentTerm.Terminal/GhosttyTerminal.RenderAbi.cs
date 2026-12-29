@@ -37,7 +37,13 @@ public sealed partial class GhosttyTerminal
     private enum CellWide { Narrow = 0, Wide = 1, SpacerTail = 2, SpacerHead = 3 }
     private enum CursorVisualStyle { Bar = 0, Block = 1, Underline = 2, BlockHollow = 3 }
     private enum TerminalOption { Mode = 35, RenderHold = 42 }
-    private enum TerminalData { CursorY = 4, ActiveScreen = 6, Scrollbar = 9, Title = 12, WorkingDirectory = 13, Selection = 31, Mode = 37 }
+    private enum TerminalData
+    {
+        CursorY = 4, ActiveScreen = 6, Scrollbar = 9, MouseTracking = 11, Title = 12, WorkingDirectory = 13,
+        Selection = 31, Mode = 37, MouseShiftCapture = 43
+    }
+    private const ushort CursorKeysMode = 1;
+    private const ushort AlternateScrollMode = 1007;
     private const ushort FocusEventMode = 1004;
     private const ushort BracketedPasteMode = 2004;
     private const ushort SynchronizedOutputMode = 2026;

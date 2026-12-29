@@ -29,8 +29,33 @@ internal static class MouseSessionChecks
         session.Send("q");
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(20));
         await SmartReleaseAsync(profile);
+        await CheckProgramMouseModesAsync(profile);
         await HoldMappingAsync(profile);
         Console.WriteLine("Mouse ConPTY fixture passed press, release, wheel, Shift bypass, tracking disable, and Smart release/held-motion clamping.");
+    }
+
+    private static async Task CheckProgramMouseModesAsync(ShellProfile profile)
+    {
+        await using var session = new TerminalSession(80, 24, profile);
+        session.Start();
+        await WaitAsync(session, "MOUSE_READY");
+        session.Send("x");
+        await WaitAsync(session, "SHIFT_READY");
+        var geometry = new TerminalMouseGeometry(800, 480, 10, 20);
+        var press = new TerminalMouseEvent(TerminalMouseAction.Press, TerminalMouseButton.Left, TerminalModifiers.Shift, 25, 65);
+        if (!session.ReadPointerMode().ReportsMouse(press.Modifiers) || !session.SendMouse(press, geometry))
+            throw new Exception("The program requested Shift mouse reports.");
+        await WaitAsync(session, "REPORT=1B5B3C343B333B344D");
+        session.SendMouse(press with { Action = TerminalMouseAction.Release }, geometry);
+        await WaitAsync(session, "REPORT=1B5B3C343B333B346D");
+        session.Send("a");
+        await WaitAsync(session, "ALTERNATE_READY");
+        if (!session.ReadPointerMode().AlternateScroll) throw new Exception("Expected alternate scroll.");
+        session.SendAlternateScroll(1);
+        session.SendAlternateScroll(-1);
+        await WaitAsync(session, "ARROWS=1B5B411B5B42");
+        session.Send("q");
+        await session.Completion.WaitAsync(TimeSpan.FromSeconds(20));
     }
 
     private static async Task HoldMappingAsync(ShellProfile profile)
@@ -133,6 +158,19 @@ internal static class MouseSessionChecks
                 {
                     for (var i = 0; i < 30; i++) Console.Write($"history-{i}\r\n");
                     Console.Write("\x1b[H\x1b[2JSMART_READY");
+                    continue;
+                }
+                if (report.Count == 0 && value == 'x')
+                {
+                    Console.Write("\x1b[>1sSHIFT_READY\r\n");
+                    continue;
+                }
+                if (report.Count == 0 && value == 'a')
+                {
+                    Console.Write("\x1b[?1000l\x1b[?1049h\x1b[?1007hALTERNATE_READY\r\n");
+                    var arrows = new byte[6];
+                    stream.ReadExactly(arrows);
+                    Console.Write($"ARROWS={Convert.ToHexString(arrows)}\r\n");
                     continue;
                 }
                 if (report.Count == 0 && value == 't')

@@ -1,7 +1,12 @@
 namespace AgentTerm.Terminal;
 
 /// <summary>What a program asked the pointer to do over its terminal.</summary>
-public readonly record struct TerminalPointerMode(bool MouseTracking, TerminalMouseShape Shape);
+public readonly record struct TerminalPointerMode(bool MouseTracking, TerminalMouseShape Shape,
+    bool ShiftCapture = false, bool AlternateScroll = false)
+{
+    public bool ReportsMouse(TerminalModifiers modifiers) =>
+        MouseTracking && (ShiftCapture || (modifiers & TerminalModifiers.Shift) == 0);
+}
 
 public sealed partial class TerminalSession
 {
@@ -30,7 +35,7 @@ public sealed partial class TerminalSession
     {
         using (_gate.Enter())
             return _disposeTask is not null ? new(false, TerminalMouseShapes.Initial)
-                : new(_terminal.IsMouseTrackingEnabled, _terminal.ReadMouseShape());
+                : _terminal.ReadPointerMode();
     }
 
 }

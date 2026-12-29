@@ -57,7 +57,9 @@ An avatar button at the right end of the title bar opens a GitHub dashboard with
 
 Drag beyond the top or bottom to scroll while selecting. Copy joins soft-wrapped text and preserves explicit line breaks. Paste honors bracketed paste mode and sanitizes terminal control characters. Clipboard errors do not stop the shell. Screen switches clear selection. Search wraps; case-insensitive search currently folds ASCII letters only.
 
-Mouse-enabled terminal applications receive clicks, releases, motion, and wheel events through Ghostty's native encoder. Hold **Shift** to use local selection, copy/paste, and scrollback instead. **Ctrl+wheel** still zooms. Passive mouse movement does not jump the viewport to the latest output.
+Mouse-enabled terminal applications receive clicks, releases, motion, and wheel events through Ghostty's native encoder. Hold **Shift** to use local selection, copy/paste, and scrollback unless the program explicitly requests Shift mouse events (XTSHIFTESCAPE). **Ctrl+wheel** still zooms. Passive mouse movement does not jump the viewport to the latest output.
+
+On the alternate screen, the vertical wheel sends Up or Down cursor keys when the program enables alternate scroll (mode 1007) without mouse tracking. Normal scrollback resumes on the primary screen.
 
 IME input uses a native WinUI text input host positioned at the terminal cursor. Composition text stays local until committed, and terminal shortcuts defer to the input method during composition. Supplementary characters such as emoji are sent intact even when Windows delivers their UTF-16 halves separately. Automated checks cover text routing, composition state, and cursor suppression. Live ordinary text, Unicode, physical key input, and mouse selection pass. Real composition and candidate placement still require verification with an installed IME.
 

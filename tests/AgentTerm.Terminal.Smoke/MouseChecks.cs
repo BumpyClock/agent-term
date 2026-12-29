@@ -8,6 +8,17 @@ internal static class MouseChecks
         var geometry = new TerminalMouseGeometry(800, 480, 10, 20);
         CheckTracking(false);
         Check([], Mouse(), "Disabled mouse reporting");
+        Check([], terminal.EncodeAlternateScroll(true), "The primary screen scrolls local history");
+        terminal.Write("\x1b[?1049h\x1b[?1007h"u8);
+        Check("\x1b[A"u8, terminal.EncodeAlternateScroll(true), "Alternate screen wheel up");
+        terminal.Write("\x1b[?1h"u8);
+        Check("\x1bOB"u8, terminal.EncodeAlternateScroll(false), "Wheel down uses application cursor mode");
+        terminal.Write("\x1b[?1007l"u8);
+        Check([], terminal.EncodeAlternateScroll(true), "The program can disable alternate scroll");
+        terminal.Write("\x1b[?1007h\x1b[?1000h"u8);
+        Check([], terminal.EncodeAlternateScroll(true), "Mouse reporting takes precedence over cursor keys");
+        terminal.Write("\x1b[?1000l\x1b[?1l\x1b[?1049l"u8);
+        Check([], terminal.EncodeAlternateScroll(false), "A queued wheel event cannot type into the restored shell");
 
         terminal.Write("\x1b[?1000h"u8);
         CheckTracking(true);
@@ -22,6 +33,17 @@ internal static class MouseChecks
             "Normal mode preserves keyboard modifiers");
 
         terminal.Write("\x1b[?1006h"u8);
+        if (terminal.ReadPointerMode().ReportsMouse(TerminalModifiers.Shift))
+            throw new InvalidOperationException("Shift should reserve local selection by default.");
+        terminal.Write("\x1b[>1s"u8);
+        if (!terminal.ReadPointerMode().ReportsMouse(TerminalModifiers.Shift))
+            throw new InvalidOperationException("XTSHIFTESCAPE should allow the program to capture Shift.");
+        Check("\x1b[<4;2;2M"u8, Mouse(modifiers: TerminalModifiers.Shift), "SGR press includes captured Shift");
+        Check("\x1b[<4;2;2m"u8, Mouse(TerminalMouseAction.Release, modifiers: TerminalModifiers.Shift),
+            "SGR release retains captured Shift");
+        terminal.Write("\x1b[>0s"u8);
+        if (terminal.ReadPointerMode().ReportsMouse(TerminalModifiers.Shift))
+            throw new InvalidOperationException("Disabling Shift capture should restore local selection.");
         Check("\x1b[<0;2;2M"u8, Mouse(), "SGR press");
         Check("\x1b[<0;2;2m"u8, Mouse(TerminalMouseAction.Release), "SGR release identifies the button");
         Check("\x1b[<64;2;2M"u8, Mouse(button: TerminalMouseButton.WheelUp), "SGR wheel up");
