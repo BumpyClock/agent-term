@@ -2,6 +2,7 @@ using System;
 using AgentTerm_App;
 using Microsoft.Graphics.Canvas;
 using Microsoft.Graphics.Canvas.Effects;
+using Windows.Graphics.Effects;
 using Windows.UI;
 
 internal static class AcrylicRecipeChecks
@@ -26,48 +27,53 @@ internal static class AcrylicRecipeChecks
             saturated.Luminosity != Color.FromArgb(229, 246, 0, 0))
             throw new Exception($"Incorrect saturated acrylic colors: {saturated}.");
 
-        using var image = new CanvasRenderTarget(device, 1, 1, 96);
-        var red = Color.FromArgb(255, 255, 0, 0);
-        var gray32 = Color.FromArgb(255, 32, 32, 32);
-        CheckBlend(BlendEffectMode.Luminosity, red, gray32, Color.FromArgb(255, 107, 0, 0));
-        CheckBlend(BlendEffectMode.Color, red, gray32, Color.FromArgb(255, 76, 76, 76));
-
-        var bright = Color.FromArgb(255, 220, 180, 100);
+        // Expected pixels come from the published blend formulas, not from a render. With Lum = .3R + .59G + .11B:
+        // Color takes the source's hue at the backdrop's Lum, Luminosity takes the backdrop's hue at the source's Lum,
+        // and each result covers its backdrop by the source alpha. The recipe is Color with the luminosity color,
+        // then Luminosity with the tint.
+        var warm = Color.FromArgb(255, 220, 180, 100);
+        var cool = Color.FromArgb(255, 40, 90, 200);
         var black = Color.FromArgb(255, 0, 0, 0);
-        var transparent = Render(bright, black, 0);
-        var middle = Render(bright, black, 0.5);
-        var opaque = Render(bright, black, 0.85);
-        if (transparent == middle || middle == opaque || transparent == opaque)
-            throw new Exception($"Acrylic opacity must change the rendered result: {transparent}, {middle}, {opaque}.");
-        if (Render(bright, red, 0.85) == opaque)
-            throw new Exception("Acrylic must use the terminal background color in the rendered effect.");
+        var red = Color.FromArgb(255, 255, 0, 0);
+        var light = Color.FromArgb(255, 250, 250, 250);
+        using var image = new CanvasRenderTarget(device, 1, 1, 96);
+        AssertRendered(warm, black, 0, Color.FromArgb(255, 215, 180, 112));
+        AssertRendered(warm, black, 0.5, Color.FromArgb(255, 114, 105, 86));
+        AssertRendered(warm, black, 0.85, Color.FromArgb(255, 52, 51, 49));
+        AssertRendered(warm, red, 0.85, Color.FromArgb(255, 170, 74, 65));
+        AssertRendered(cool, light, 0.5, Color.FromArgb(255, 110, 126, 162));
+        AssertRendered(cool, light, 0.85, Color.FromArgb(255, 148, 152, 161));
+        AssertRendered(red, Color.FromArgb(255, 32, 32, 32), 1, Color.FromArgb(255, 32, 32, 32));
 
-        using (var effect = (ColorSourceEffect)AcrylicRecipe.CreateEffect(new ColorSourceEffect { Color = red }, gray32, 1))
-        using (var drawing = image.CreateDrawingSession()) drawing.DrawImage(effect);
-        if (image.GetPixelColors()[0] != gray32)
-            throw new Exception("100% opacity must produce the solid terminal background.");
-
-        void CheckBlend(BlendEffectMode mode, Color background, Color foreground, Color expected)
+        void AssertRendered(Color backdrop, Color tint, double opacity, Color expected)
         {
-            using var effect = new BlendEffect
+            using var source = new ColorSourceEffect { Color = backdrop };
+            var effect = AcrylicRecipe.CreateEffect(source, tint, opacity);
+            // Win2D passes a translucent source color on without premultiplying it, and its blends expect premultiplied input.
+            foreach (var color in ColorSources(effect)) color.Color = Premultiplied(color.Color);
+            using ((IDisposable)effect)
+            using (var drawing = image.CreateDrawingSession())
             {
-                Mode = mode,
-                Background = new ColorSourceEffect { Color = background },
-                Foreground = new ColorSourceEffect { Color = foreground }
-            };
-            using (var drawing = image.CreateDrawingSession()) drawing.DrawImage(effect);
+                drawing.Clear(Color.FromArgb(0, 0, 0, 0));
+                drawing.DrawImage((ICanvasImage)effect);
+            }
             var actual = image.GetPixelColors()[0];
-            // GPU blend arithmetic can round either side of an 8-bit color boundary.
-            if (actual.A != expected.A || Math.Abs(actual.R - expected.R) > 1 ||
-                Math.Abs(actual.G - expected.G) > 1 || Math.Abs(actual.B - expected.B) > 1)
-                throw new Exception($"Unexpected {mode} blend: {actual}, expected {expected} within one RGB byte.");
-        }
-
-        Color Render(Color backdrop, Color tint, double opacity)
-        {
-            using var effect = (BlendEffect)AcrylicRecipe.CreateEffect(new ColorSourceEffect { Color = backdrop }, tint, opacity);
-            using (var drawing = image.CreateDrawingSession()) drawing.DrawImage(effect);
-            return image.GetPixelColors()[0];
+            // Two blends in a row can each round to either side of an 8-bit boundary.
+            if (actual.A != expected.A || Math.Abs(actual.R - expected.R) > 2 ||
+                Math.Abs(actual.G - expected.G) > 2 || Math.Abs(actual.B - expected.B) > 2)
+                throw new Exception($"Acrylic over {backdrop} with background {tint} at {opacity} must render {expected}, got {actual}.");
         }
     }
+
+    private static IEnumerable<ColorSourceEffect> ColorSources(IGraphicsEffectSource source) => source switch
+    {
+        ColorSourceEffect color => [color],
+        BlendEffect blend => [.. ColorSources(blend.Background), .. ColorSources(blend.Foreground)],
+        _ => []
+    };
+
+    private static Color Premultiplied(Color color) =>
+        Color.FromArgb(color.A, Scaled(color.R, color.A), Scaled(color.G, color.A), Scaled(color.B, color.A));
+
+    private static byte Scaled(byte value, byte alpha) => (byte)Math.Round(value * alpha / 255.0);
 }

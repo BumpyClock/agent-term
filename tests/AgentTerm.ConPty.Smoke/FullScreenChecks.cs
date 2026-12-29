@@ -8,6 +8,8 @@ internal static class FullScreenChecks
         await TestShell.StartLegacyAsync(session);
         await WaitAsync(session, frame => Text(frame).Contains("PS "), "initial prompt");
         string executable = Path.Combine(AppContext.BaseDirectory, "AgentTerm.ConPty.Smoke.exe");
+        session.Send("'BEFORE_' + 'FULL_SCREEN'\r");
+        await WaitAsync(session, frame => Text(frame).Contains("BEFORE_FULL_SCREEN"), "output before the full-screen program");
         session.Send($"& '{executable.Replace("'", "''")}' --tui-fixture\r");
         var initial = await WaitAsync(session, frame => Text(frame).Contains("FULL SCREEN FIXTURE"), "alternate screen");
         if (initial.Cells[0].Background == initial.Cells[80 * 2].Background)
@@ -23,7 +25,8 @@ internal static class FullScreenChecks
         session.SendKey(0x26, TerminalModifiers.None, TerminalKeyAction.Press);
         await WaitAsync(session, frame => frame.Columns == 90 && frame.Rows == 28 && frame.Cells[90 * 4].Background == highlight, "resized full-screen redraw");
         session.SendKey(0x1b, TerminalModifiers.None, TerminalKeyAction.Press);
-        await WaitAsync(session, frame => Text(frame).Contains("FULL_SCREEN_FIXTURE_EXITED") && Text(frame).Contains("PS "), "primary screen restoration");
+        await WaitAsync(session, frame => Text(frame) is var text && text.Contains("BEFORE_FULL_SCREEN") && text.Contains("FULL_SCREEN_FIXTURE_EXITED") &&
+            !text.Contains("FULL SCREEN FIXTURE") && !text.Contains("Typed="), "primary screen restoration");
         session.Send("exit\r");
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(20));
         Console.WriteLine("Full-screen ConPTY fixture passed colors, encoded arrows/F2/text, cursor, resize, and alternate-screen restoration.");

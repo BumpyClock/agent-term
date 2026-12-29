@@ -18,32 +18,78 @@ internal static partial class Program
 {
     private const string HeldMarker = "Held synchronized update";
     private static int _result;
+    private static CheckRunner? _checks;
 
     [STAThread]
     private static int Main(string[] args)
     {
-        if (args.Length < 3)
+        if (args is [] || args[0].StartsWith("--", StringComparison.Ordinal))
         {
-            Console.Error.WriteLine("Usage: AgentTerm.Renderer.Perf <python-exe> <workload.py> <fresh-output.json> [options]");
+            _checks = CreateChecks(args);
+            if (_checks.Resolve() is { } code) return code;
+            _result = 1;
+        }
+        else if (args.Length < 3)
+        {
+            Console.Error.WriteLine("Usage: AgentTerm.Renderer.Perf <python-exe> <workload.py> <fresh-output.json> [options]\n" +
+                "       AgentTerm.Renderer.Perf [--list] [--only <check>] [--output <directory>]");
             return 2;
         }
         WinRT.ComWrappersSupport.InitializeComWrappers();
-        if (args.Contains("--cache-churn-only"))
-        {
-            using var device = CanvasDevice.GetSharedDevice();
-            GlyphCacheProbe.CheckUniqueTokens(device, Path.GetFullPath(args[2]));
-            return 0;
-        }
         Application.Start(_ =>
         {
-            var app = new RendererPerf.App();
+            // A check closes its own window, and the app must outlive it to report the result.
+            var app = new RendererPerf.App { DispatcherShutdownMode = DispatcherShutdownMode.OnExplicitShutdown };
             SynchronizationContext.SetSynchronizationContext(new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
         });
         return _result;
     }
 
+    private static CheckRunner CreateChecks(string[] args)
+    {
+        var checks = new CheckRunner(args);
+        var output = Path.GetFullPath(checks.Option("--output") ?? $"artifacts/renderer-perf-{Guid.NewGuid():N}");
+        checks.Add("glyph-cache-churn", () => GlyphCacheProbe.CheckUniqueTokens(CanvasDevice.GetSharedDevice(), Path.Combine(output, "glyph-cache-churn.json")));
+        checks.Add("raster-transitions", async () =>
+        {
+            Directory.CreateDirectory(output);
+            var window = new Window { Title = "AgentTerm renderer transition checks" };
+            var surface = new TerminalSurface();
+            try
+            {
+                // Maximized, because the rounded corners of a normal window clip the bottom-right cells.
+                await ShowSurfaceAsync(window, surface, maximize: true);
+                await VerifyTransitionsAsync(window, surface, Path.Combine(output, "raster-transitions.json"));
+            }
+            finally { surface.ReleaseResources(); window.Close(); }
+        }, timeoutSeconds: 600);
+        return checks;
+    }
+
+    private static async Task ShowSurfaceAsync(Window window, TerminalSurface surface, bool maximize)
+    {
+        surface.SetBottomAligned(true);
+        surface.SetTerminalFont(14, "FiraCode Nerd Font");
+        surface.SetAcrylicBackground(true);
+        var root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Black), Children = { surface } };
+        root.Children.Add(new ProgressRing { Width = 28, Height = 28, IsActive = true, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top });
+        window.Content = root;
+        window.AppWindow.Resize(new SizeInt32(1040, 760));
+        window.Activate();
+        if (maximize) (window.AppWindow.Presenter as OverlappedPresenter)?.Maximize();
+        await Task.Delay(1000);
+        if (!surface.IsLoaded || surface.ActualWidth < 100 || surface.ActualHeight < 100)
+            throw new Exception("Terminal surface never loaded with usable geometry.");
+    }
+
     internal static async void RunAsync(Application app)
     {
+        if (_checks is not null)
+        {
+            try { _result = await _checks.RunAsync(); }
+            finally { app.Exit(); }
+            return;
+        }
         var args = Environment.GetCommandLineArgs();
         var output = Path.GetFullPath(args[3]);
         var work = Path.Combine(Path.GetDirectoryName(output)!, Path.GetFileNameWithoutExtension(output) + "-workload");
@@ -72,23 +118,7 @@ internal static partial class Program
                 throw new IOException("Use a fresh output path and workload directory.");
             Directory.CreateDirectory(work);
             surface = new TerminalSurface();
-            surface.SetBottomAligned(true);
-            surface.SetTerminalFont(14, "FiraCode Nerd Font");
-            surface.SetAcrylicBackground(true);
-            var root = new Grid { Background = new SolidColorBrush(Microsoft.UI.Colors.Black), Children = { surface } };
-            root.Children.Add(new ProgressRing { Width = 28, Height = 28, IsActive = true, HorizontalAlignment = HorizontalAlignment.Right, VerticalAlignment = VerticalAlignment.Top });
-            window.Content = root;
-            window.AppWindow.Resize(new SizeInt32(1040, 760));
-            window.Activate();
-            if (!args.Contains("--windowed")) (window.AppWindow.Presenter as OverlappedPresenter)?.Maximize();
-            await Task.Delay(1000);
-            if (!surface.IsLoaded || surface.ActualWidth < 100 || surface.ActualHeight < 100)
-                throw new Exception("Terminal surface never loaded with usable geometry.");
-            if (args.Contains("--verify-transitions"))
-            {
-                await VerifyTransitionsAsync(window, surface, output);
-                return;
-            }
+            await ShowSurfaceAsync(window, surface, maximize: !args.Contains("--windowed"));
             var columns = (ushort)Math.Clamp(Math.Floor(surface.ActualWidth / surface.CellWidth), 2, 1000);
             var rows = (ushort)Math.Clamp(Math.Floor(surface.ActualHeight / surface.CellHeight), 1, 1000);
             session = new TerminalSession(columns, rows, new ShellProfile("perf-fixture", "Python workload", args[1],
@@ -495,6 +525,7 @@ internal sealed class GlyphCacheProbe
         var reset = target.GetType().GetMethod(runs is null ? "ResetKey" : "Begin", Private);
         var append = target.GetType().GetMethod("AppendCell", Private);
         var get = type.GetMethod("Get", Private)!;
+        const int cellBudget = 2 * 2 * 120 * 40;
         int accepted = 0, rejected = 0, maximumCells = 0;
         void Shape(string token)
         {
@@ -509,7 +540,7 @@ internal sealed class GlyphCacheProbe
             else
                 foreach (var character in token) get.Invoke(cache, [device, character.ToString(), 10f, false, false]);
             maximumCells = Math.Max(maximumCells, probe.Cells);
-            if (probe.Cells > probe.Capacity) throw new Exception("Unique tokens exceeded the glyph cache cell budget.");
+            if (probe.Cells > cellBudget) throw new Exception($"Unique tokens filled {probe.Cells} glyph cache cells, above the budget of {cellBudget}.");
         }
         Shape("hello_world");
         if (run is not null && accepted != 1) throw new Exception("Consolas ASCII did not use the shaped run path.");

@@ -13,45 +13,29 @@ internal static class InputChecks
         KeyboardSelectionChecks.Run();
         using var terminal = new GhosttyTerminal();
 
-        Check("a"u8, Key(0x41, text: "a"), "Printable key");
-        Check("A"u8, Key(0x41, TerminalModifiers.Shift, text: "A"), "Shifted printable key");
+        Check("a"u8, Key(0x41, text: "a", scan: 0x1E), "Printable key");
+        Check("A"u8, Key(0x41, TerminalModifiers.Shift, text: "A", scan: 0x1E), "Shifted printable key");
         Check("é🙂界"u8, Key(0, text: "é🙂界"), "Committed Unicode text");
         var longText = new string('界', 100);
         Check(System.Text.Encoding.UTF8.GetBytes(longText), Key(0, text: longText), "Long committed text");
-        Check("\r"u8, Key(0x0D), "Enter");
-        Check("\x7f"u8, Key(0x08), "Backspace");
-        Check("\t"u8, Key(0x09), "Tab");
-        Check("\x1b"u8, Key(0x1B), "Escape");
-        Check("\x1b[D"u8, Key(0x25), "Left");
-        Check("\x1b[A"u8, Key(0x26), "Up");
-        Check("\x1b[C"u8, Key(0x27), "Right");
-        Check("\x1b[B"u8, Key(0x28), "Down");
-        Check("\x1b[H"u8, Key(0x24), "Home");
-        Check("\x1b[F"u8, Key(0x23), "End");
-        Check("\x1b[5~"u8, Key(0x21), "Page Up");
-        Check("\x1b[6~"u8, Key(0x22), "Page Down");
-        Check("\x1b[2~"u8, Key(0x2D), "Insert");
-        Check("\x1b[3~"u8, Key(0x2E), "Delete");
-        Check("\x1bOP"u8, Key(0x70), "F1");
-        Check("\x1b[45~"u8, Key(0x87), "F24");
-        Check("\x1b[Z"u8, Key(0x09, TerminalModifiers.Shift), "Shift+Tab");
-        Check("\x1b[1;5D"u8, Key(0x25, TerminalModifiers.Control), "Ctrl+Left");
-        Check("\x03"u8, Key(0x43, TerminalModifiers.Control), "Ctrl+C");
+        CheckNamedKeys(applicationCursor: false);
+        Check("\x1b[Z"u8, Key(0x09, TerminalModifiers.Shift, scan: 0x0F), "Shift+Tab");
+        Check("\x1b[1;5D"u8, Key(0x25, TerminalModifiers.Control, scan: 0x4B, extended: true), "Ctrl+Left");
+        Check("\x03"u8, Key(0x43, TerminalModifiers.Control, scan: 0x2E), "Ctrl+C");
         Check("\x03"u8, Key(0x43, TerminalModifiers.Control, text: "C"), "Ctrl+C with uppercase layout text");
-        Check("\u001ba"u8, Key(0x41, TerminalModifiers.Alt), "Alt+A");
+        Check("\u001ba"u8, Key(0x41, TerminalModifiers.Alt, scan: 0x1E), "Alt+A");
         Check("\u001bé"u8, Key(0, TerminalModifiers.Alt, text: "é"), "Alt with Unicode text");
-        Check("\x1b[A"u8, Key(0x26, action: TerminalKeyAction.Repeat), "Legacy repeat");
-        Check([], Key(0x26, action: TerminalKeyAction.Release), "Legacy release");
+        Check("\x1b[A"u8, Key(0x26, action: TerminalKeyAction.Repeat, scan: 0x48, extended: true), "Legacy repeat");
+        Check([], Key(0x26, action: TerminalKeyAction.Release, scan: 0x48, extended: true), "Legacy release");
 
         terminal.Write("\x1b[?1h\x1b[?66h\x1b[?1035l"u8);
-        Check("\x1bOA"u8, Key(0x26), "Application cursor Up");
-        Check("\x1bOB"u8, Key(0x28), "Application cursor Down");
-        Check("\x1bOq"u8, Key(0x61), "Application keypad 1");
+        CheckNamedKeys(applicationCursor: true);
+        Check("\x1bOq"u8, Key(0x61, scan: 0x4F), "Application keypad 1");
         terminal.Write("\x1b[?1035h"u8);
-        Check("1"u8, Key(0x61), "Numeric keypad override");
+        Check("1"u8, Key(0x61, scan: 0x4F), "Numeric keypad override");
         terminal.Write("\x1b[?1l\x1b[?66l"u8);
-        Check("\x1b[A"u8, Key(0x26), "Restored cursor Up");
-        Check("1"u8, Key(0x61), "Restored keypad 1");
+        CheckNamedKeys(applicationCursor: false);
+        Check("1"u8, Key(0x61, scan: 0x4F), "Restored keypad 1");
 
         terminal.Write("\x1b[?1036l"u8);
         Check("a"u8, Key(0x41, TerminalModifiers.Alt), "Alt escape prefix disabled");
@@ -84,9 +68,40 @@ internal static class InputChecks
         Check([], Key(0xff, action: TerminalKeyAction.Release), "Unknown key release");
 
         byte[] Key(uint key, TerminalModifiers modifiers = TerminalModifiers.None,
-            TerminalKeyAction action = TerminalKeyAction.Press, string? text = null) =>
-            terminal.EncodeKey(key, modifiers, action, text);
+            TerminalKeyAction action = TerminalKeyAction.Press, string? text = null, uint scan = 0, bool extended = false) =>
+            terminal.EncodeKey(key, modifiers, action, text, scan, extended);
+
+        // A keyboard sends the scan code with the virtual key. Injected input can leave it at zero.
+        void CheckNamedKeys(bool applicationCursor)
+        {
+            foreach (var (name, key, scan, extended, normal, application) in NamedKeys)
+            {
+                var expected = System.Text.Encoding.ASCII.GetBytes(applicationCursor ? application ?? normal : normal);
+                var mode = applicationCursor ? "application" : "normal";
+                Check(expected, Key(key, scan: scan, extended: extended), $"{name} key in {mode} cursor mode");
+                Check(expected, Key(key), $"{name} without a scan code in {mode} cursor mode");
+            }
+        }
     }
+
+    // Set-1 scan codes and extended flags as Windows reports them, with the bytes xterm sends for each key.
+    private static readonly (string Name, uint Key, uint Scan, bool Extended, string Normal, string? Application)[] NamedKeys =
+    [
+        ("Enter", 0x0D, 0x1C, false, "\r", null), ("Backspace", 0x08, 0x0E, false, "\x7f", null),
+        ("Tab", 0x09, 0x0F, false, "\t", null), ("Escape", 0x1B, 0x01, false, "\x1b", null),
+        ("Up", 0x26, 0x48, true, "\x1b[A", "\x1bOA"), ("Down", 0x28, 0x50, true, "\x1b[B", "\x1bOB"),
+        ("Right", 0x27, 0x4D, true, "\x1b[C", "\x1bOC"), ("Left", 0x25, 0x4B, true, "\x1b[D", "\x1bOD"),
+        ("Home", 0x24, 0x47, true, "\x1b[H", "\x1bOH"), ("End", 0x23, 0x4F, true, "\x1b[F", "\x1bOF"),
+        ("Page Up", 0x21, 0x49, true, "\x1b[5~", null), ("Page Down", 0x22, 0x51, true, "\x1b[6~", null),
+        ("Insert", 0x2D, 0x52, true, "\x1b[2~", null), ("Delete", 0x2E, 0x53, true, "\x1b[3~", null),
+        ("F1", 0x70, 0x3B, false, "\x1bOP", null), ("F2", 0x71, 0x3C, false, "\x1bOQ", null),
+        ("F3", 0x72, 0x3D, false, "\x1bOR", null), ("F4", 0x73, 0x3E, false, "\x1bOS", null),
+        ("F5", 0x74, 0x3F, false, "\x1b[15~", null), ("F6", 0x75, 0x40, false, "\x1b[17~", null),
+        ("F7", 0x76, 0x41, false, "\x1b[18~", null), ("F8", 0x77, 0x42, false, "\x1b[19~", null),
+        ("F9", 0x78, 0x43, false, "\x1b[20~", null), ("F10", 0x79, 0x44, false, "\x1b[21~", null),
+        ("F11", 0x7A, 0x57, false, "\x1b[23~", null), ("F12", 0x7B, 0x58, false, "\x1b[24~", null),
+        ("F24", 0x87, 0x76, false, "\x1b[45~", null)
+    ];
 
     private static void Check(ReadOnlySpan<byte> expected, ReadOnlySpan<byte> actual, string description)
     {

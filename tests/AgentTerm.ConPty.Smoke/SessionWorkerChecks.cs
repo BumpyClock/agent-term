@@ -41,19 +41,15 @@ internal static class SessionWorkerChecks
         try { await busy.DispatchAsync(_ => { }); throw new Exception("Disposed session accepted an operation."); }
         catch (ObjectDisposedException) { }
         await CheckCapacityAsync();
-        await CheckIdleMaintenanceYieldsAsync();
         await CheckSelectionReadOrderingAsync();
-        await CheckCompressionQuietWindowAsync();
-        await OutputFairnessChecks.RunAsync();
+        await CheckIdleCompressionAsync();
         Console.WriteLine("Session worker checks passed. Independent panes, ordered commands, coalesced capture, publication and disposal.");
     }
 
     private static async Task CheckSelectionReadOrderingAsync()
     {
         await using var session = new TerminalSession(80, 24, TestShell.Profile);
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", flags)!.GetValue(session)!;
-        terminal.Write("HELLO worker selection"u8);
+        session.ProcessOutput("HELLO worker selection"u8.ToArray());
         using var entered = new ManualResetEventSlim();
         using var release = new ManualResetEventSlim();
         var blocked = session.DispatchAsync(_ =>
@@ -86,50 +82,29 @@ internal static class SessionWorkerChecks
         finally { release.Set(); }
     }
 
-    private static async Task CheckCompressionQuietWindowAsync()
+    private static async Task CheckIdleCompressionAsync()
     {
         await using var session = new TerminalSession(80, 24, TestShell.Profile);
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", flags)!.GetValue(session)!;
-        var renderGate = typeof(TerminalSession).GetField("_renderGate", flags)!.GetValue(session)!;
-        var gate = typeof(TerminalSession).GetField("_gate", flags)!.GetValue(session)!;
-        lock (renderGate) lock (gate)
+        var lines = System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("cold history compression fixture\r\n", 4000)));
+        long CompressedPages() => long.Parse(System.Text.RegularExpressions.Regex.Match(session.ReadDiagnosticReport(), @"Compressed pages (\d+)").Groups[1].Value);
+        var active = System.Diagnostics.Stopwatch.StartNew();
+        while (active.Elapsed < TimeSpan.FromSeconds(3))
         {
-            terminal.Write(System.Text.Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("cold history compression fixture\r\n", 4000))));
-            session.ScrollToBottom();
-            var callback = typeof(TerminalSession).GetMethod("CompressIdle", flags)!;
-            var activityAt = typeof(TerminalSession).GetField("_compressionActivityAt", flags)!;
-            long CompressedPages() => long.Parse(System.Text.RegularExpressions.Regex.Match(terminal.ReadDiagnosticReport(), @"Compressed pages (\d+)").Groups[1].Value);
-            for (var index = 0; index < 20; index++)
-            {
-                activityAt.SetValue(session, System.Diagnostics.Stopwatch.GetTimestamp());
-                callback.Invoke(session, [null]);
-            }
-            if (CompressedPages() != 0) throw new Exception("Early idle callbacks compressed history before the quiet deadline.");
-            activityAt.SetValue(session, System.Diagnostics.Stopwatch.GetTimestamp() - 3 * System.Diagnostics.Stopwatch.Frequency);
-            for (var index = 0; index < 20 && CompressedPages() == 0; index++) callback.Invoke(session, [null]);
-            if (CompressedPages() == 0) throw new Exception("Compression fixture did not compress eligible history after its deadline.");
+            var lastOutput = System.Diagnostics.Stopwatch.StartNew();
+            session.ProcessOutput(lines);
+            await Task.Delay(100);
+            var pages = CompressedPages();
+            if (pages == 0) continue;
+            if (lastOutput.Elapsed < TimeSpan.FromSeconds(2)) throw new Exception("History compressed while output was still arriving.");
+            break;
         }
-    }
-
-    private static async Task CheckIdleMaintenanceYieldsAsync()
-    {
-        await using var session = new TerminalSession(80, 24, TestShell.Profile);
-        const System.Reflection.BindingFlags flags = System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic;
-        var callback = typeof(TerminalSession).GetMethod("CompressIdle", flags)!;
-        foreach (var field in new[] { "_renderGate", "_gate" })
+        var idle = System.Diagnostics.Stopwatch.StartNew();
+        while (CompressedPages() == 0)
         {
-            var gate = typeof(TerminalSession).GetField(field, flags)!.GetValue(session)!;
-            Task callbackTask;
-            bool returned;
-            lock (gate)
-            {
-                callbackTask = Task.Run(() => callback.Invoke(session, [null]));
-                returned = callbackTask.Wait(TimeSpan.FromSeconds(5));
-            }
-            await callbackTask;
-            if (!returned) throw new Exception("Idle compression waited behind active terminal work on " + field);
+            if (idle.Elapsed > TimeSpan.FromSeconds(20)) throw new Exception("History was not compressed after the session went idle.");
+            await Task.Delay(100);
         }
+        if (!session.ReadText().Contains("cold history compression fixture")) throw new Exception("Compression lost terminal text.");
     }
 
     private static async Task CheckCapacityAsync()

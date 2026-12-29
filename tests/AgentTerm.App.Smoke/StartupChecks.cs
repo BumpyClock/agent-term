@@ -11,7 +11,7 @@ using Microsoft.UI.Xaml.Controls;
 
 internal static partial class StartupChecks
 {
-    private static int _result;
+    private static int _result = 1;
     private static MainWindow? _activeWindow;
     [DllImport("user32.dll")] private static extern IntPtr GetForegroundWindow();
     [DllImport("user32.dll")] [return: MarshalAs(UnmanagedType.Bool)] private static extern bool IsIconic(IntPtr window);
@@ -36,6 +36,7 @@ internal static partial class StartupChecks
         {
             MainWindow? window = null;
             var report = new List<string>();
+            var failed = false;
             try
             {
                 var position = Environment.GetCommandLineArgs().ElementAtOrDefault(2) == "Top" ? TabPosition.Top : TabPosition.Left;
@@ -196,12 +197,13 @@ internal static partial class StartupChecks
             catch (Exception error)
             {
                 report.Add(error.ToString());
-                _result = 1;
+                failed = true;
             }
             finally
             {
                 Directory.CreateDirectory(Path.GetDirectoryName(Report)!);
                 File.WriteAllLines(Report, report);
+                if (!failed) _result = 0;
                 if (window is not null)
                 {
                     var tabs = (TabView)((FrameworkElement)window.Content).FindName("Tabs");
@@ -212,8 +214,6 @@ internal static partial class StartupChecks
                     window.Close();
                     await closed.Task.WaitAsync(TimeSpan.FromSeconds(10));
                 }
-                Directory.CreateDirectory(Path.GetDirectoryName(Report)!);
-                File.WriteAllLines(Report, report);
                 Exit();
             }
         }
@@ -330,7 +330,7 @@ internal static partial class StartupChecks
         async Task AssertMovingPixels(ProgramActivity activity, string context, int samples = 4)
         {
             if (!motion) return;
-            bool Native() => typeof(ProgramActivity).GetProperty("UsesSystemCompositor", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(activity) is true;
+            bool Native() => activity.UsesSystemCompositor;
             await WaitAsync(Native, context + " native renderer");
             var frames = await ActivityPixelCapture.SampleAsync(window, activity, samples, artifactPrefix + "-" + context);
             if (frames <= 1) throw new Exception($"Production {context} reports activity but its on-screen pixels do not move.");
@@ -495,7 +495,12 @@ internal static partial class StartupChecks
         try
         {
             if (!entered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Queue saturation fixture did not start.");
-            var accepted = Enumerable.Range(0, 1024).Select(_ => session.DispatchAsync(_ => { })).ToArray();
+            var accepted = new List<Task>();
+            for (var next = session.DispatchAsync(_ => { }); next.Exception?.InnerException is not TerminalOperationQueueFullException; next = session.DispatchAsync(_ => { }))
+            {
+                accepted.Add(next);
+                if (accepted.Count == 1 << 20) throw new Exception("The pane worker accepted a million waiting operations without reporting a full queue.");
+            }
             typeof(MainPage).GetMethod("ForwardKey", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page,
                 [session, new TerminalKeyboardInput.KeyEvent(0, TerminalModifiers.None, TerminalKeyAction.Press, "x")]);
             if (!ReferenceEquals(session, Field<TerminalSession>(page, "_session")) ||
@@ -636,15 +641,16 @@ internal static partial class StartupChecks
         var surface = (TerminalSurface)page.FindName("Terminal");
         await Task.Delay(750);
         var painted = surface.PresentedFrame;
-        for (var sample = 0; sample < 3; sample++)
-        {
-            await Task.Delay(250);
-            if (Field<bool>(page, "_renderingSubscribed") || Field<bool>(page, "_frameRefreshQueued") ||
-                Field<int>(page, "_outputRefreshQueued") != 0 || !ReferenceEquals(painted, surface.PresentedFrame))
-                throw new Exception("Idle pane continued scheduling terminal frame refreshes.");
-        }
+        var draws = 0;
+        void Draw(double _) => draws++;
+        surface.DrawCompleted += Draw;
+        try { await Task.Delay(750); }
+        finally { surface.DrawCompleted -= Draw; }
+        if (draws != 0 || !ReferenceEquals(painted, surface.PresentedFrame))
+            throw new Exception($"Idle pane drew {draws} times without new output.");
+        if (Field<bool>(page, "_renderingSubscribed")) throw new Exception("Idle pane kept its per-frame composition subscription.");
         await AssertOutputAsync(tab, report, "output after idle");
-        report.Add("PASS idle pane releases its composition subscription and wakes on new output.");
+        report.Add("PASS idle pane stops drawing, releases its composition subscription and wakes on new output.");
     }
 
     private static async Task AssertSynchronizedTimeoutAsync(MainWindow window, TabView tabs, MethodInfo addTab, List<string> report)
@@ -760,14 +766,17 @@ internal static partial class StartupChecks
             if (draws != 0) throw new Exception("Hidden blinking cursor kept drawing an idle terminal.");
             WriteTerminal(session, "\x1b7\x1b[1;1H\x1b[5mBLINK\x1b[0m\x1b8");
             typeof(MainPage).GetMethod("RefreshOutput", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [session]);
-            await WaitAsync(() => surface.HasBlinkingText && Field<DispatcherQueueTimer>(page, "_cursorTimer").IsRunning,
-                "worker-reported blinking text starts the timer with the cursor hidden");
+            await WaitAsync(() => surface.HasBlinkingText, "blinking text paint with the cursor hidden");
             var blinkDraws = draws;
-            await WaitAsync(() => draws > blinkDraws, "blinking text publishes another raster without new output");
+            await WaitAsync(() => draws >= blinkDraws + 2, "blinking text turning off and on again without new output");
             WriteTerminal(session, "\x1b7\x1b[1;1H     \x1b8");
             typeof(MainPage).GetMethod("RefreshOutput", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [session]);
             await WaitAsync(() => !surface.HasBlinkingText && !Field<DispatcherQueueTimer>(page, "_cursorTimer").IsRunning,
                 "removing the last blinking text stops the timer");
+            await Task.Delay(250);
+            var settledDraws = draws;
+            await Task.Delay(1200);
+            if (draws != settledDraws) throw new Exception("Removing the last blinking text kept drawing an idle terminal.");
         }
         finally
         {
@@ -775,7 +784,7 @@ internal static partial class StartupChecks
             WriteTerminal(session, "\x1b[?25h\x1b[0 q");
             typeof(MainPage).GetMethod("RefreshOutput", BindingFlags.Instance | BindingFlags.NonPublic)!.Invoke(page, [session]);
         }
-        report.Add("PASS hidden cursor has no idle draws; worker-reported blinking text starts and stops its timer.");
+        report.Add("PASS hidden cursor has no idle draws; blinking text keeps drawing until it is removed, then its timer stops.");
     }
 
     private static async Task AssertCoveredTabAsync(TabView tabs, List<string> report)
@@ -793,8 +802,8 @@ internal static partial class StartupChecks
             tabs.SelectedItem = item;
             await WaitAsync(() => page.IsLoaded && Field<bool>(page, "_viewActive"), "covered tab activation");
             await Task.Delay(250);
-            if (surface.Visibility != Visibility.Collapsed || !Field<bool>(surface, "_suspended") ||
-                surface.HasRenderResources || Field<object?>(surface, "_cursorCanvas") is not null)
+            if (surface.Visibility != Visibility.Collapsed || surface.HasRenderResources ||
+                Descendants(surface).OfType<Microsoft.Graphics.Canvas.UI.Xaml.CanvasControl>().Any())
                 throw new Exception("Covered tab reactivated hidden terminal rendering resources.");
         }
         finally { page.TryLeaveAgentSurface(); }

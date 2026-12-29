@@ -83,12 +83,17 @@ internal static class HistorySearchChecks
         session.Resize(55, 20);
         if (!(await session.FindAsync("needle row", true)).Found) throw new Exception("Reflow must refresh search results.");
         var resizedDuringSearch = 0;
+        long resizedVersion = 0;
         var reflowed = await session.FindAsync("needle", false, progress: new SearchProgress(() =>
         {
-            if (Interlocked.Exchange(ref resizedDuringSearch, 1) == 0) session.Resize(63, 20);
+            if (Interlocked.Exchange(ref resizedDuringSearch, 1) != 0) return;
+            session.Resize(63, 20);
+            resizedVersion = session.HistoryVersion;
         })).WaitAsync(TimeSpan.FromSeconds(30));
-        if (!reflowed.Found || resizedDuringSearch == 0 || reflowed.HistoryVersion != session.HistoryVersion)
-            throw new Exception("Reflow between incremental ticks must re-feed and publish the current revision.");
+        if (resizedDuringSearch == 0) throw new Exception("The search finished without a progress report, so the resize never happened.");
+        // The shell repaints after a resize, so the live version can already be newer than a correct result.
+        if (!reflowed.Found || reflowed.HistoryVersion < resizedVersion)
+            throw new Exception($"A resize during a search must produce a result for the reflowed text. Found={reflowed.Found}, version {reflowed.HistoryVersion}, resized at {resizedVersion}.");
         var pending = session.FindAsync("needle row", false);
         var disposal = session.DisposeAsync().AsTask();
         try { await pending.WaitAsync(TimeSpan.FromSeconds(10)); } catch (ObjectDisposedException) { }

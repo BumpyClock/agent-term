@@ -4,6 +4,7 @@
     <TargetFramework>net11.0</TargetFramework>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Include="../Shared/CheckRunner.cs" Link="CheckRunner.cs" />
     <Compile Include="../../src/AgentTerm.App/PerformanceCapture.cs" Link="PerformanceCapture.cs" />
   </ItemGroup>
 </Project>

@@ -9,10 +9,11 @@ internal static class ScrollbackSessionChecks
         await WaitAsync(session, frame => Text(frame).Contains("PS "));
         session.Send("1..100 | ForEach-Object { 'HISTORY_' + $_.ToString('D3') }\r");
         await WaitAsync(session, frame => Text(frame).Contains("HISTORY_100") && Text(frame).Contains("PS "));
+        var bottom = session.ReadFrame().Viewport.Offset;
         session.ScrollLines(-20);
         var history = session.ReadFrame();
-        if (history.Viewport.IsAtBottom || history.Cursor.Visible)
-            throw new Exception("History navigation should leave the live screen and hide its cursor.");
+        if (history.Viewport.Offset != bottom - 20 || history.Viewport.IsAtBottom || history.Cursor.Visible)
+            throw new Exception($"Scrolling up 20 lines should move the view exactly 20 rows, from {bottom} to {bottom - 20}, and hide the live cursor. Got {history.Viewport.Offset}.");
 
         var row = Enumerable.Range(0, history.Rows).First(y => Row(history, y).StartsWith("HISTORY_"));
         var expected = Row(history, row).TrimEnd();
@@ -34,10 +35,11 @@ internal static class ScrollbackSessionChecks
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(20));
         await session.StopAsync();
         await session.StopAsync();
+        bottom = session.ReadFrame().Viewport.Offset;
         session.ScrollLines(-20);
         var stopped = session.ReadFrame();
-        if (stopped.Viewport.IsAtBottom)
-            throw new Exception("Completed sessions must retain scrollable history.");
+        if (stopped.Viewport.Offset != bottom - 20)
+            throw new Exception($"A completed session must still scroll 20 rows, from {bottom} to {bottom - 20}. Got {stopped.Viewport.Offset}.");
         row = Enumerable.Range(0, stopped.Rows).First(y => Row(stopped, y).StartsWith("HISTORY_"));
         expected = Row(stopped, row).TrimEnd();
         session.BeginSelection(0, row);
@@ -57,9 +59,11 @@ internal static class ScrollbackSessionChecks
         using var process = System.Diagnostics.Process.GetProcessById(stoppedSession.ProcessId);
         await stoppedSession.StopAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(20));
         if (!process.HasExited) throw new Exception("Stop must release the owned shell process.");
+        bottom = stoppedSession.ReadFrame().Viewport.Offset;
         stoppedSession.ScrollLines(-10);
-        if (stoppedSession.ReadFrame().Viewport.IsAtBottom || !Text(stoppedSession.ReadFrame()).Contains("STOP_"))
-            throw new Exception("Stopping a running session must retain its scrollback.");
+        var retained = stoppedSession.ReadFrame();
+        if (retained.Viewport.Offset != bottom - 10 || !Text(retained).Contains("STOP_"))
+            throw new Exception($"Stopping a running session must retain its scrollback and scroll 10 rows, from {bottom} to {bottom - 10}. Got {retained.Viewport.Offset}.");
         Console.WriteLine("Scrollback session checks passed navigation, selection, input snap, and retained history after exit.");
     }
 

@@ -21,6 +21,7 @@ internal static class RasterWorkerChecks
         CheckSharedRaster();
         CheckContendedHandoff();
         CheckPublishedParity(reference);
+        CheckGlyphCache(reference);
         CheckHeldPaneIndependence(reference);
         CheckReadbackAfterQueuedFrame(reference);
         CheckCloseWhileHeld();
@@ -284,6 +285,57 @@ internal static class RasterWorkerChecks
             if (!ReferenceEquals(shown.Request, request)) throw new Exception($"{name} presented a different request.");
             if (pane.Sink.Updates > updates + 1) throw new Exception($"{name} opened {pane.Sink.Updates - updates} publication sessions.");
             AssertMatches(name, pane.Sink.Screen!.GetPixelBytes(), Expected(reference, request));
+            return shown;
+        }
+    }
+
+    private static void CheckGlyphCache(CanvasDevice reference)
+    {
+        const int Columns = 80, Rows = 24;
+        using var terminal = new GhosttyTerminal(Columns, Rows);
+        using var pane = new Pane();
+        var words = 0;
+        var first = For(Screen());
+        var drawn = Show("first screen", first).Stats;
+        var redrawn = Show("same screen redrawn", For(first.Frame, transparent: true)).Stats;
+        if (redrawn.GlyphsCreated != drawn.GlyphsCreated)
+            throw new Exception($"Redrawing a visible screen must reuse its shaped text, but it shaped {redrawn.GlyphsCreated - drawn.GlyphsCreated} items again.");
+        var shown = redrawn;
+        for (var screen = 0; shown.GlyphsCreated * 5 < 2 * drawn.GlyphCapacity; screen++)
+        {
+            if (screen == 64) throw new Exception("The glyph cache fixture never drew more text than the cache can hold.");
+            shown = Show($"new text {screen}", For(Screen())).Stats;
+            if (shown.GlyphCells > shown.GlyphCapacity)
+                throw new Exception($"The glyph cache must stay within its {shown.GlyphCapacity} cells, got {shown.GlyphCells}.");
+        }
+        Show("first screen after its text was evicted", first);
+        Show("larger font", first with { Metrics = first.Metrics with { FontSize = 18 } });
+        Show("other font", first with { Metrics = first.Metrics with { FontFamily = "Courier New" } });
+        Show("wider cells", first with { Metrics = first.Metrics with { CellWidth = 12, Width = Columns * 12 } });
+        Show("original font", first);
+
+        TerminalFrame Screen()
+        {
+            var text = new StringBuilder("\x1b[?25l\x1b[H");
+            for (var row = 0; row < Rows; row++)
+            {
+                text.Append($"\x1b[{row + 1};1H");
+                for (var column = 0; column + 6 <= Columns; column += 6)
+                {
+                    for (int letter = 0, value = words; letter < 5; letter++, value /= 26) text.Append((char)('a' + value % 26));
+                    text.Append(' ');
+                    words++;
+                }
+            }
+            Write(terminal, text.ToString());
+            return terminal.ReadFrame();
+        }
+
+        Presentation Show(string name, Request request)
+        {
+            pane.Rasterizer.Submit(request);
+            var shown = pane.Next(name);
+            AssertMatches("glyph cache, " + name, pane.Sink.Screen!.GetPixelBytes(), Expected(reference, request));
             return shown;
         }
     }

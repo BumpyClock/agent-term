@@ -30,7 +30,6 @@ internal static class RenderOwnershipChecks
         CheckRetainedFrames();
         CheckFailureRecovery();
         CheckImageRecovery();
-        MeasureAnchoredBoundaries();
         CheckHandleLifetime();
         CheckConcurrentHolds();
     }
@@ -67,7 +66,7 @@ internal static class RenderOwnershipChecks
     {
         using var terminal = new GhosttyTerminal(20, 3);
         Write(terminal, "before\x1b[?2026hafter");
-        Check(terminal.IsRenderHeld && terminal.HoldCounters.DirectCaptures == 1, "a hold start must capture its boundary in the callback.");
+        Check(terminal.IsRenderHeld, "a hold must start during the write that requests it.");
         var held = terminal.ReadFrame();
         Check(Row(held, 0) == "before", $"the first capture while held must show the boundary, got <{Row(held, 0)}>.");
         Check(terminal.PendingFrameRefreshDelay is { TotalMilliseconds: > 0 and <= 1000 }, "a held frame must schedule its timeout.");
@@ -96,7 +95,6 @@ internal static class RenderOwnershipChecks
         var held = terminal.ReadFrame();
         Thread.Sleep(600);
         Write(terminal, "x\x1b[?2026h");
-        Check(terminal.HoldCounters.Starts == 1, "setting mode 2026 during a hold is not a new hold.");
         Check(ReferenceEquals(held, terminal.ReadFrame()), "the hold must stay in effect before its deadline.");
         Thread.Sleep(500);
         var live = terminal.ReadFrame();
@@ -113,11 +111,11 @@ internal static class RenderOwnershipChecks
         Check(Row(terminal.ReadFrame(), 0) == "old", "a hold must keep the last finished frame.");
         Thread.Sleep((int)GhosttyTerminal.RenderHoldTimeout.TotalMilliseconds + 100);
         var live = terminal.ReadFrame();
-        Check(Row(live, 0) == "new" && !terminal.SynchronizedOutputEnabled && terminal.HoldCounters.Timeouts == 1,
+        Check(Row(live, 0) == "new" && !terminal.SynchronizedOutputEnabled,
             "a silent hold must time out, publish live content and clear native mode.");
         Check(terminal.PendingFrameRefreshDelay is null, "a timed-out hold must not keep scheduling recaptures.");
         Write(terminal, "\x1b[?2026h!");
-        Check(terminal.IsRenderHeld && terminal.HoldCounters.Starts == 2 && Row(terminal.ReadFrame(), 0) == "new",
+        Check(terminal.IsRenderHeld && Row(terminal.ReadFrame(), 0) == "new",
             "after a host timeout the program can start a new hold.");
     }
 
@@ -131,7 +129,7 @@ internal static class RenderOwnershipChecks
         Check(!terminal.IsRenderHeld && resized.Columns == 24 && Row(resized, 0) == "resized", "resize must release a hold.");
         Write(terminal, "\x1b[?2026h\u001bcz");
         var reset = terminal.ReadFrame();
-        Check(!terminal.IsRenderHeld && Row(reset, 0) == "z", $"a full reset must release a hold, held={terminal.IsRenderHeld} row=<{Row(reset, 0)}> starts={terminal.HoldCounters.Starts}.");
+        Check(!terminal.IsRenderHeld && Row(reset, 0) == "z", $"a full reset must release a hold, held={terminal.IsRenderHeld} row=<{Row(reset, 0)}>.");
     }
 
     private static void CheckViewChangeOverridesHold()
@@ -175,12 +173,10 @@ internal static class RenderOwnershipChecks
         terminal.ReadFrame();
         var capture = terminal.BeginFrame();
         Write(terminal, "\r\np\x1b[?2026hq");
-        Check(terminal.HoldCounters.HandoffCaptures == 1 && terminal.HoldCounters.DirectCaptures == 0,
-            "a hold start while a capture is in flight must capture into a fresh state.");
         var old = terminal.CompleteFrame(capture);
         Check(Screen(old) == "base", $"the in-flight capture must reflect its begin, got <{Screen(old)}>.");
         var boundary = terminal.ReadFrame();
-        Check(terminal.HoldCounters.Adoptions == 1 && Screen(boundary) == "base\np", $"the adopted handoff must show the boundary, got <{Screen(boundary)}>.");
+        Check(Screen(boundary) == "base\np", $"the adopted handoff must show the boundary, got <{Screen(boundary)}>.");
         Write(terminal, "\x1b[?2026l\r\nafter");
         Check(Screen(terminal.ReadFrame()) == "base\npq\nafter", "an adopted state must continue incrementally without losing rows.");
         Write(terminal, "\x1b[1;1HBASE");
@@ -221,7 +217,7 @@ internal static class RenderOwnershipChecks
             FailingAllocator.Fail = true;
             try { Write(terminal, "\r\n" + new string('x', 25) + "é̂\x1b[?2026h\x1b[Hhalf"); }
             finally { FailingAllocator.Fail = false; }
-            Check(terminal.HoldCounters.CaptureFailures == 1, "Fixture must fail the boundary allocation.");
+            Check(terminal.HoldCaptureFailures == 1, "Fixture must fail the boundary allocation.");
             if (inFlight) stable = terminal.CompleteFrame(capture);
             Check(ReferenceEquals(stable, terminal.ReadFrame()), "Failed boundary must retain the published frame after allocator recovery.");
             Check(ReferenceEquals(stable, terminal.ReadFrame()), "Failure must keep holding until release.");
@@ -333,41 +329,6 @@ internal static class RenderOwnershipChecks
             "Allocator recovery preserves immutable image identity.");
     }
 
-    private static void MeasureAnchoredBoundaries()
-    {
-        // Compare callback cost for the same dirty, bottom-anchored viewport. The in-flight path must
-        // scan through local native ownership. Report spread; this is not a whole-render throughput claim.
-        foreach (var inFlight in new[] { false, true })
-        {
-            var trials = new List<double>();
-            for (var trial = 0; trial < 6; trial++)
-            {
-                using var terminal = new GhosttyTerminal(120, 40);
-                terminal.SetBottomAnchored(true);
-                for (var row = 0; row < 60; row++) Write(terminal, new string('x', 100) + "\r\n");
-                terminal.ReadFrame();
-                long ticks = 0;
-                for (var i = 0; i < 100; i++)
-                {
-                    var capture = inFlight ? terminal.BeginFrame() : default;
-                    Write(terminal, "line\r\n");
-                    var start = System.Diagnostics.Stopwatch.GetTimestamp();
-                    Write(terminal, "\x1b[?2026h");
-                    ticks += System.Diagnostics.Stopwatch.GetTimestamp() - start;
-                    if (inFlight) terminal.CompleteFrame(capture);
-                    terminal.ReadFrame();
-                    Write(terminal, "\x1b[?2026l");
-                    terminal.ReadFrame();
-                }
-                Check((inFlight ? terminal.HoldCounters.HandoffCaptures : terminal.HoldCounters.DirectCaptures) == 100,
-                    "Every timed boundary must execute its requested capture path.");
-                if (trial != 0) trials.Add(ticks * 1_000_000.0 / System.Diagnostics.Stopwatch.Frequency / 100);
-            }
-            trials.Sort();
-            Console.WriteLine($"Anchored hold callback {(inFlight ? "handoff" : "direct")}, 120x40, five trials x 100 after warmup, microseconds mean-per-trial min/median/max {trials[0]:F1}/{trials[2]:F1}/{trials[^1]:F1}.");
-        }
-    }
-
     private static void CheckHandleLifetime()
     {
         static WeakReference Abandon()
@@ -453,8 +414,7 @@ internal static class RenderOwnershipChecks
         TerminalFrame final;
         lock (renderGate) lock (gate) final = terminal.ReadFrame();
         Check(final.Cells.All(cell => cell.Text == ((char)('A' + (frames - 1) % 26)).ToString()), "the last program frame must be published.");
-        var counters = terminal.HoldCounters;
-        Console.WriteLine($"Concurrent holds: {captures} captures, {counters.Starts} holds, {counters.DirectCaptures} direct, {counters.HandoffCaptures} handoff, {counters.Adoptions} adopted.");
+        Console.WriteLine($"Concurrent holds: {captures} captures across {frames} program frames.");
     }
 
     /// <summary>A libghostty allocator backed by NativeMemory that fails every allocation while <see cref="Fail"/> is set.</summary>

@@ -25,7 +25,9 @@ internal static class HistoryFeatureChecks
         var logical = terminal.ExportHistory(TerminalExportFormat.Plain)!;
         var anchorBefore = terminal.ReadAnchor(anchor);
         Check(anchorBefore is not null, "Compression fixture needs a live tracked anchor.");
+        Check(CompressedPages(terminal) == 0, "Compression fixture must start uncompressed.");
         for (int i = 0; i < 20000 && terminal.CompressHistoryStep(); i++) { }
+        Check(CompressedPages(terminal) > 0, "Idle compression steps must compress history pages.");
         Check(terminal.ExportHistory(TerminalExportFormat.Plain) == logical, "Compression must preserve exact logical history.");
         Check(terminal.ReadAnchor(anchor) == anchorBefore, "Compression must preserve tracked references.");
         terminal.ReleaseAnchor(anchor);
@@ -37,16 +39,38 @@ internal static class HistoryFeatureChecks
         Check(wrap.ExportHistory(TerminalExportFormat.Plain, true) == wrap.ReadSelectionText() && wrap.ReadSelectionText() == "ab\nef", "Rectangular exports must preserve physical rows across a soft wrap.");
         var rectangularHtml = wrap.ExportHistory(TerminalExportFormat.Html, true)!;
         Check(rectangularHtml.Contains("ab") && rectangularHtml.Contains("ef") && !rectangularHtml.Contains("abef"), "Rich rectangles must not join the selected rows.");
-        using var prompts = new GhosttyTerminal(20, 3);
-        prompts.Write("\u001b]133;A\aprompt1\r\none\r\n\u001b]133;A\aprompt2\r\ntwo\r\n\u001b]133;A\aprompt3"u8);
-        prompts.NavigatePrompt(-1);
-        var previous = prompts.ReadFrame().Viewport.Offset;
-        Check(previous < prompts.ReadFrame().Viewport.MaximumOffset, "Previous prompt must move into history.");
-        prompts.Resize(10, 3);
-        prompts.NavigatePrompt(1);
-        Check(prompts.ReadFrame().Viewport.Offset >= previous, "Prompt navigation must remain usable after reflow.");
+        PromptNavigation();
         SearchOwnershipChecks.RunAsync().GetAwaiter().GetResult();
         HistoryGapChecks.Run();
         Console.WriteLine("History feature checks passed.");
+    }
+
+    private static long CompressedPages(GhosttyTerminal terminal)
+    {
+        const string label = "Compressed pages ";
+        var line = terminal.ReadDiagnosticReport().Split('\n').Single(line => line.StartsWith(label, StringComparison.Ordinal));
+        return long.Parse(line[label.Length..line.IndexOf(',')], System.Globalization.CultureInfo.InvariantCulture);
+    }
+
+    private static void PromptNavigation()
+    {
+        using var prompts = new GhosttyTerminal(20, 3);
+        for (var i = 1; i <= 6; i++)
+            prompts.Write(Encoding.UTF8.GetBytes($"\u001b]133;A\aprompt{i}\r\n\u001b]133;C\aoutput{i} wraps\r\nmore{i}\r\n"));
+        prompts.Write("\u001b]133;A\aprompt7"u8);
+        Navigate(-1, "prompt6", "Previous prompt must show the prompt above the viewport on the top row");
+        Navigate(-2, "prompt4", "Moving two prompts back must skip one");
+        Navigate(1, "prompt5", "Next prompt must move toward newer output");
+        prompts.Resize(10, 3);
+        Navigate(-1, "prompt4", "Previous prompt must still land on a prompt after reflow");
+        Navigate(1, "prompt5", "Next prompt must still land on a prompt after reflow");
+
+        void Navigate(int delta, string expected, string message)
+        {
+            prompts.NavigatePrompt(delta);
+            var frame = prompts.ReadFrame();
+            var top = string.Concat(frame.Cells.Take(frame.Columns).Select(cell => cell.Text)).TrimEnd();
+            Check(top == expected, $"{message}. Expected <{expected}> on the top row, got <{top}>.");
+        }
     }
 }

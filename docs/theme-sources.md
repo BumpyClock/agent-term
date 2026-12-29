@@ -56,4 +56,4 @@ These palettes are brand-exact, so they do not meet the 4.5:1 ANSI contrast targ
 | `catppuccin-latte` | 7.06 | 2 to 15 except 9 (lowest 15 at 1.61) |
 | `catppuccin-mocha` | 11.34 | 0, 8 (lowest 0 at 1.80) |
 
-Blanket contrast checks in `ThemeChecks` must exclude these IDs. `BrandedThemeChecks` pins exact upstream values instead.
+`ThemeChecks` holds these IDs to the 4.5:1 floor for text and selected text, but not to the ANSI and cursor floors. `BrandedThemeChecks` pins the exact upstream values.

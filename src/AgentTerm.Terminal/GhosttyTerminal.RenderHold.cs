@@ -27,21 +27,14 @@ public sealed partial class GhosttyTerminal
     private long? _failedBoundaryViewRevision;
     // Render exclusion guards this; CompleteFrame writes it.
     private long _frameHoldGeneration = -1;
-    private RenderHoldCounters _holdCounters;
 
-    /// <summary>Counts of hold events since construction. Read under terminal exclusion.</summary>
-    internal RenderHoldCounters HoldCounters => _holdCounters;
+    internal int HoldCaptureFailures { get; private set; }
 
     /// <summary>True while a program holds rendering and the host has not timed the hold out. Read under terminal exclusion.</summary>
     public bool IsRenderHeld { get { ThrowIfDisposed(); return _holdActive; } }
 
     /// <summary>The native mode 2026 value, which the host clears itself when a hold times out.</summary>
     internal bool SynchronizedOutputEnabled => ReadMode(SynchronizedOutputMode);
-
-    internal struct RenderHoldCounters
-    {
-        public int Starts, DirectCaptures, HandoffCaptures, Adoptions, Timeouts, CaptureFailures;
-    }
 
     private void ConfigureRenderHold()
     {
@@ -61,10 +54,9 @@ public sealed partial class GhosttyTerminal
             _holdActive = held;
             if (!held) return;
             _holdStartedAt = Environment.TickCount64;
-            _holdCounters.Starts++;
             CaptureBoundary();
         }
-        catch (Exception) { _boundary = null; _failedBoundaryViewRevision = _viewRevision; _holdCounters.CaptureFailures++; }
+        catch (Exception) { _boundary = null; _failedBoundaryViewRevision = _viewRevision; HoldCaptureFailures++; }
     }
 
     private unsafe void CaptureBoundary()
@@ -91,7 +83,6 @@ public sealed partial class GhosttyTerminal
             }
             _handoff = handoff;
             _boundary = CaptureMetadata() with { Boundary = true, ImageCapture = CaptureImagePixels(handoff.DangerousGetHandle()) };
-            _holdCounters.HandoffCaptures++;
             return;
         }
         EnsureRender();
@@ -103,7 +94,6 @@ public sealed partial class GhosttyTerminal
             if (result != NativeResult.Success) { RetireRender(); ThrowIfFailed(result, "Could not capture a render hold boundary."); }
         }
         _boundary = capture with { ImageCapture = CaptureImagePixels(_renderState) };
-        _holdCounters.DirectCaptures++;
     }
 
     /// <summary>
@@ -143,7 +133,6 @@ public sealed partial class GhosttyTerminal
         _holdActive = false;
         _boundary = null;
         _holdGeneration++;
-        _holdCounters.Timeouts++;
     }
 
     /// <summary>Replaces the render state with a boundary handoff. Requires render and terminal exclusion.</summary>
@@ -157,7 +146,6 @@ public sealed partial class GhosttyTerminal
         _handoff = null;
         _render = handoff;
         _renderState = handoff.DangerousGetHandle();
-        _holdCounters.Adoptions++;
     }
 
     private static class HoldNative

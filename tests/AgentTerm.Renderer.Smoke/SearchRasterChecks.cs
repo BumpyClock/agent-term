@@ -1,26 +1,52 @@
 using AgentTerm.Terminal;
 using AgentTerm_App;
 using Microsoft.Graphics.Canvas;
+using Windows.UI;
 
 internal static class SearchRasterChecks
 {
     internal static void Run(CanvasDevice device)
     {
-        using var terminal = new GhosttyTerminal(8, 2);
-        terminal.Write("界 界"u8);
-        terminal.Find("界", true);
-        var frame = terminal.ReadFrame();
-        var span = frame.SearchHighlights!.Spans.Single(match => !match.Selected);
         using var image = new CanvasRenderTarget(device, 80, 40, 96);
-        using (var drawing = image.CreateDrawingSession())
-            TerminalSurface.DrawFrame(drawing, frame, 10, 20, false, false, transparentBackground: true, hideCursor: true);
-        // Top-left pixels avoid glyph ink. Both head and continuation must show the match tint.
-        var head = image.GetPixelColors(span.StartColumn * 10, 0, 1, 1)[0];
-        var tail = image.GetPixelColors((span.StartColumn + 1) * 10, 0, 1, 1)[0];
-        if (head.A == 0 || tail != head) throw new Exception("Search highlight did not cover a wide glyph's continuation.");
-        using (var drawing = image.CreateDrawingSession())
-            TerminalSurface.DrawFrame(drawing, frame with { SearchHighlights = null }, 10, 20, false, false, transparentBackground: true, hideCursor: true);
-        if (image.GetPixelColors(span.StartColumn * 10, 0, 1, 1)[0].A != 0)
-            throw new Exception("Clearing search must remove the highlight background.");
+        foreach (var theme in new[] { "agent-dark", "agent-light" })
+        foreach (var acrylic in new[] { false, true })
+        {
+            using var terminal = new GhosttyTerminal(8, 2);
+            terminal.SetTheme(TerminalThemes.Resolve(theme, false));
+            terminal.Write("界 界"u8);
+            terminal.Find("界", true);
+            terminal.ClearSelection();
+            var frame = terminal.ReadFrame();
+            var context = $"{theme}, acrylic={acrylic}";
+            Draw(frame);
+            var plain = Corner(7);
+            var spans = frame.SearchHighlights!.Spans;
+            var other = Tint(spans.Single(match => !match.Selected).StartColumn);
+            var current = Tint(spans.Single(match => match.Selected).StartColumn);
+            if (Difference(other, plain) < 16) throw new Exception($"A search match must stand out from plain cells, got {other} on {plain} ({context}).");
+            if (Difference(current, other) < 16)
+                throw new Exception($"The current search match must look different from the other matches, got {current} and {other} ({context}).");
+            Draw(frame with { SearchHighlights = null });
+            if (Corner(spans[0].StartColumn) != plain || Corner(spans[1].StartColumn) != plain)
+                throw new Exception($"Clearing search must remove the highlight background ({context}).");
+
+            Color Tint(int column)
+            {
+                var (head, tail) = (Corner(column), Corner(column + 1));
+                if (tail != head) throw new Exception($"Search highlight did not cover a wide glyph's continuation ({context}).");
+                return head;
+            }
+
+            void Draw(TerminalFrame value)
+            {
+                using var drawing = image.CreateDrawingSession();
+                TerminalSurface.DrawFrame(drawing, value, 10, 20, false, false, transparentBackground: acrylic, hideCursor: true);
+            }
+        }
+
+        Color Corner(int column) => image.GetPixelColors(column * 10, 0, 1, 1)[0];
     }
+
+    private static int Difference(Color left, Color right) => Math.Max(Math.Abs(left.A - right.A),
+        Math.Max(Math.Abs(left.R - right.R), Math.Max(Math.Abs(left.G - right.G), Math.Abs(left.B - right.B))));
 }

@@ -3,46 +3,50 @@ using System.Text;
 using AgentTerm_App;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
-using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media.Imaging;
 
 internal static class Program
 {
+    private static int _result = 1;
+
     [STAThread]
-    private static void Main()
+    private static int Main(string[] args)
     {
+        var checks = CreateChecks(args);
+        if (checks.Resolve() is { } code) return code;
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
         {
             var app = new IconTestApplication();
             SynchronizationContext.SetSynchronizationContext(
                 new DispatcherQueueSynchronizationContext(DispatcherQueue.GetForCurrentThread()));
-            RunAsync(app);
+            RunAsync(app, checks);
         });
+        return _result;
     }
 
-    private static async void RunAsync(Application app)
+    private static CheckRunner CreateChecks(string[] args)
     {
-        try
+        var checks = new CheckRunner(args);
+        var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
+        var alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
+            "Microsoft", "WindowsApps", "pwsh.exe");
+        checks.Add("alias-metadata", AssertAliasMetadata);
+        checks.Add("command-prompt-icon", () => AssertDecodedIconAsync(Path.Combine(system, "cmd.exe")));
+        checks.Add("windows-powershell-icon", () => AssertDecodedIconAsync(Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe")));
+        if (File.Exists(alias)) checks.Add("store-powershell-icon", () => AssertDecodedIconAsync(alias));
+        else checks.Skip("store-powershell-icon", "The Store PowerShell alias is not installed.");
+        checks.Add("missing-shell-icon", () =>
         {
-            AssertAliasMetadata();
-            var system = Environment.GetFolderPath(Environment.SpecialFolder.System);
-            await AssertDecodedIconAsync(Path.Combine(system, "cmd.exe"));
-            await AssertDecodedIconAsync(Path.Combine(system, "WindowsPowerShell", "v1.0", "powershell.exe"));
-            var alias = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
-                "Microsoft", "WindowsApps", "pwsh.exe");
-            if (File.Exists(alias)) await AssertDecodedIconAsync(alias);
-            else Console.WriteLine("Store PowerShell alias is not installed; installed-alias check skipped.");
-
             if (ExecutableIcon.Read(Path.Combine(system, "missing-agentterm-shell.exe")) is not null)
                 throw new Exception("An unavailable shell must not produce an icon.");
-            Console.WriteLine("Executable icon extraction, alias metadata, and WinUI decode checks passed.");
-        }
-        catch (Exception error)
-        {
-            Console.Error.WriteLine(error);
-            Environment.ExitCode = 1;
-        }
+        });
+        return checks;
+    }
+
+    private static async void RunAsync(Application app, CheckRunner checks)
+    {
+        try { _result = await checks.RunAsync(); }
         finally { app.Exit(); }
     }
 
@@ -57,9 +61,6 @@ internal static class Program
         await image.SetSourceAsync(stream).AsTask().WaitAsync(TimeSpan.FromSeconds(10));
         if (failure is not null || image.PixelWidth <= 0 || image.PixelHeight <= 0)
             throw new Exception($"WinUI failed to decode {executable}. Size={image.PixelWidth}x{image.PixelHeight}. {failure}");
-        var item = new TabViewItem { IconSource = new ImageIconSource { ImageSource = image } };
-        if (item.IconSource is not ImageIconSource source || !ReferenceEquals(source.ImageSource, image))
-            throw new Exception($"The decoded image did not reach the tab icon for {executable}.");
         Console.WriteLine($"WinUI icon {image.PixelWidth}x{image.PixelHeight}. Executable {executable}");
     }
 

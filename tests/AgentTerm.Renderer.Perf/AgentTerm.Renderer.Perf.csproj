@@ -21,6 +21,7 @@
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
     <PackageReference Include="Microsoft.Graphics.Win2D" Version="1.4.0" />
     <ProjectReference Include="$(TerminalProject)" />
+    <Compile Include="../Shared/CheckRunner.cs" Link="CheckRunner.cs" />
     <Compile Include="$(TerminalSurfaceSource)" Link="TerminalSurface.cs" />
     <Compile Include="../../src/AgentTerm.App/PerformanceCapture.cs" Link="PerformanceCapture.cs" />
     <Compile Include="../../src/AgentTerm.App/PaneAcrylicBackdrop.cs" Link="PaneAcrylicBackdrop.cs" />

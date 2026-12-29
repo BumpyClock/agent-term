@@ -4,6 +4,7 @@ using System.Threading.Channels;
 using AgentTerm.Agents;
 using AgentTerm_App;
 using Microsoft.UI.Dispatching;
+using Microsoft.UI.Windowing;
 using Microsoft.UI.Xaml;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Hosting;
@@ -13,10 +14,16 @@ using Windows.UI.ViewManagement;
 
 internal static class Program
 {
-    private static int _result;
+    private static readonly string[] ActivityScenarios = ["activity-occlusion", "activity-transitions", "activity-parity"];
+    private static int _result = 1;
+    private static CheckRunner _checks = null!;
+    private static Window _window = null!;
+
     [STAThread]
-    private static int Main()
+    private static int Main(string[] args)
     {
+        _checks = CreateChecks(args);
+        if (_checks.Resolve() is { } code) return code;
         WinRT.ComWrappersSupport.InitializeComWrappers();
         Application.Start(_ =>
         {
@@ -26,140 +33,115 @@ internal static class Program
         return _result;
     }
 
+    private static CheckRunner CreateChecks(string[] args)
+    {
+        if (args is [var flag] && ActivityScenarios.FirstOrDefault(name => flag == "--" + name) is { } scenario)
+        {
+            var child = new CheckRunner([]);
+            child.Add(scenario, () => ProgramActivityChecks.RunAsync(_window));
+            return child;
+        }
+        var checks = new CheckRunner(args);
+        checks.Add("effects-settings", EffectsSettingsChecks.Run);
+        checks.Add("program-status", ProgramStatusUiChecks.Run);
+        AddWindow("timeline-materialization", TimelineMaterializationChecks.RunAsync);
+        AddWindow("timeline-preferences", TimelinePreferenceChecks.RunAsync);
+        AddWindow("capture-overlays", ActivityPixelCaptureChecks.RunAsync);
+        AddWindow("program-activity", ProgramActivityChecks.RunAsync);
+        AddWindow("status-icon-preferences", ProgramStatusUiChecks.CheckIconPreferencesAsync);
+        AddWindow("status-layout", ProgramStatusUiChecks.CheckLayoutAsync);
+        AddWindow("status-details", ProgramStatusUiChecks.CheckDetailsAsync);
+        AddWindow("status-card", ProgramStatusUiChecks.CheckCardAsync);
+        AddWindow("status-icons", ProgramStatusUiChecks.CheckIconsAsync);
+        AddWindow("pane-header", PaneHeaderChecks.RunAsync);
+        AddWindow("agent-timeline", CheckAgentTimelineAsync);
+        AddWindow("request-layout", RequestLayoutChecks.RunAsync);
+        AddWindow("request-focus", async window =>
+        {
+            var result = await RequestFocusChecks.RunAsync(window);
+            if (result == RequestFocusChecks.Inconclusive) throw new Exception("Inconclusive. The smoke window did not hold the foreground.");
+            if (result != 0) throw new Exception($"Request focus checks returned {result}.");
+        });
+        foreach (var name in ActivityScenarios) checks.Add(name, () => CheckRunner.RunSelfAsync(180, "--" + name), 200);
+        return checks;
+
+        void AddWindow(string name, Func<Window, Task> body) => checks.Add(name, () =>
+        {
+            if (_window.AppWindow.Presenter is OverlappedPresenter { State: OverlappedPresenterState.Minimized } presenter) presenter.Restore();
+            _window.Activate();
+            return body(_window);
+        }, 180);
+    }
+
     internal static async void RunAsync(Application app)
     {
-        var window = new Window();
-        try
-        {
-            if (Environment.GetCommandLineArgs().Contains("--capture-overlays"))
-            {
-                await ActivityPixelCaptureChecks.RunAsync(window);
-                return;
-            }
-            if (Environment.GetCommandLineArgs().Contains("--activity-parity") ||
-                Environment.GetCommandLineArgs().Contains("--activity-occlusion") || Environment.GetCommandLineArgs().Contains("--activity-transitions"))
-            {
-                await ProgramActivityChecks.RunAsync(window);
-                return;
-            }
-            EffectsSettingsChecks.Run();
-            if (Environment.GetCommandLineArgs().Contains("--request-focus-only"))
-            {
-                _result = await RequestFocusChecks.RunAsync(window);
-                return;
-            }
-            if (Environment.GetCommandLineArgs().Contains("--request-layout"))
-            {
-                await RequestLayoutChecks.RunAsync(window);
-                return;
-            }
-            if (Environment.GetCommandLineArgs().Contains("--pane-header"))
-            {
-                await PaneHeaderChecks.RunAsync(window);
-                return;
-            }
-            if (Environment.GetCommandLineArgs().Contains("--timeline-preferences"))
-            {
-                await TimelinePreferenceChecks.RunAsync(window);
-                return;
-            }
-            ProgramStatusUiChecks.Run();
-            await TimelineMaterializationChecks.RunAsync(window);
-            if (Environment.GetCommandLineArgs().Contains("--program-activity"))
-            {
-                await ProgramActivityChecks.RunAsync(window);
-                return;
-            }
-            if (Environment.GetCommandLineArgs().Contains("--status-icons"))
-            {
-                window.Activate();
-                await ProgramStatusUiChecks.CheckIconsAsync(window);
-                return;
-            }
-            if (Environment.GetCommandLineArgs().Contains("--status-layout"))
-            {
-                await ProgramStatusUiChecks.CheckIconPreferencesAsync(window);
-                await ProgramStatusUiChecks.CheckLayoutAsync(window);
-                await ProgramStatusUiChecks.CheckCardAsync(window);
-                return;
-            }
-            if (!Environment.GetCommandLineArgs().Contains("--timeline-only"))
-            {
-                await ActivityPixelCaptureChecks.RunAsync(window);
-                await ProgramActivityChecks.RunAsync(window);
-                await ProgramStatusUiChecks.CheckIconPreferencesAsync(window);
-                await ProgramStatusUiChecks.CheckDetailsAsync(window);
-                await ProgramStatusUiChecks.CheckCardAsync(window);
-                await ProgramStatusUiChecks.CheckIconsAsync(window);
-                await PaneHeaderChecks.RunAsync(window);
-            }
-            var fixture = new Harness();
-            await using var controller = new AgentSessionController(fixture);
-            var view = new AgentTimelineView { Width = 480, HorizontalAlignment = HorizontalAlignment.Left };
-            controller.Changed += () => view.Update(controller, controller.CurrentTask, true);
-            window.Content = new Grid { RequestedTheme = ElementTheme.Dark, Background = new SolidColorBrush(Microsoft.UI.Colors.Black), Children = { view } };
-            window.Activate();
-            await controller.SubmitAsync("Run a fixture", new(Environment.CurrentDirectory));
-            await WaitAsync(() => HasText(view, "Working"));
-            var requestText = Descendants(view).OfType<TextBlock>().Single(t => t.Text == "Run a fixture");
-            if (requestText.FontWeight != Microsoft.UI.Text.FontWeights.Normal) throw new Exception("User prompt must remain regular weight.");
-            fixture.Session.Emit(new TextDelta(fixture.Session.Turn, "Primary fixture answer"));
-            await WaitAsync(() => HasText(view, "Primary fixture answer"));
-            var answerText = Descendants(view).OfType<TextBlock>().Single(t => t.Text == "Primary fixture answer");
-            if (Equals(requestText.Foreground, answerText.Foreground)) throw new Exception("Prompt and answer need distinct visual hierarchy.");
-            if (!Descendants(view).OfType<ProgressRing>().Any(p => p.Visibility == Visibility.Visible && p.Width >= 20 && p.Height >= 20)) throw new Exception("Quiet work needs a visible progress affordance.");
-            using (var elapsedTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(6)))
-                while (!Descendants(view).OfType<TextBlock>().Any(t => t.Text.StartsWith("Working · 0:")))
-                    await Task.Delay(100, elapsedTimeout.Token);
-            fixture.Session.Emit(new ToolStarted(fixture.Session.Turn, "one", "terminal", ToolCategory.Command, "fixture", "fixture command"));
-            fixture.Session.Emit(new TextDelta(fixture.Session.Turn, ""));
-            await WaitAsync(() => controller.Timeline.Entries.OfType<TimelineWorkGroup>().Any());
-            await WaitAsync(() => ShowsText(view, "pending"));
-            if (ShowsText(view, "running")) throw new Exception("A requested call with no reported execution must not say running.");
+        _window = new Window();
+        try { _result = await _checks.RunAsync(); }
+        finally { _window.Close(); await ProgramActivityChecks.ShutdownTestDispatcherQueueAsync(); app.Exit(); }
+    }
 
-            var moving = new UISettings().AnimationsEnabled && !new AccessibilitySettings().HighContrast;
-            var activity = Descendants(view).OfType<Border>().First(b => Descendants(b).OfType<ActivityLabel>().Any(label => HasText(label, "pending")));
-            var activeFrames = await SampleAsync(activity, 8);
-            if (moving ? activeFrames < 2 && !Shimmering(activity) : activeFrames != 1 || Shimmering(activity)) throw new Exception($"Single-tool activity rendered {activeFrames} distinct frames; motion enabled={moving}.");
-            var approval = Guid.NewGuid();
-            fixture.Session.Emit(new ApprovalRequest(fixture.Session.Turn, approval, "Fixture approval", "one"));
-            await WaitAsync(() => controller.State == AgentState.WaitingForApproval);
-            await WaitAsync(() => ShowsText(view, "awaiting approval"));
-            if (Descendants(view).OfType<TextBlock>().Any(t => t.Style == AgentUi.Style("AgentBodyText") && t.Text.Length == 0 && IsVisible(t)))
-                throw new Exception("An empty assistant message rendered a blank reply row.");
-            if (ShowsText(view, "running") || ShowsText(view, "pending")) throw new Exception("The gated call must say awaiting approval, not running or pending.");
-            if (await SampleAsync(activity, 3) != 1 || Shimmering(activity)) throw new Exception("Waiting-for-approval activity kept animating.");
-            await controller.RespondAsync(new(approval, true));
-            fixture.Session.Emit(new ToolExecuting(fixture.Session.Turn, "one"));
-            await WaitAsync(() => ShowsText(view, "running"));
-            if (ShowsText(view, "awaiting approval")) throw new Exception("An approved, executing call kept its approval label.");
-            fixture.Session.Emit(new ToolCompleted(fixture.Session.Turn, "one", WorkStatus.Succeeded));
-            fixture.Session.Emit(new TurnCompleted(fixture.Session.Turn));
-            await WaitAsync(() => controller.State == AgentState.Idle);
-            await WaitAsync(() => HasText(view, "Done"));
-            if (await SampleAsync(activity, 3) != 1 || Shimmering(activity)) throw new Exception("Completed activity kept animating.");
-            await controller.SubmitAsync("Stop fixture", new(Environment.CurrentDirectory));
-            await controller.InterruptAsync();
-            await WaitAsync(() => HasText(view, "Stopped before any reply."));
-            if (Descendants(view).OfType<TextBlock>().Count(t => t.Text == "Stopped before any reply." && IsVisible(t)) != 1)
-                throw new Exception("Cancellation should show one Stopped outcome, not a duplicate status.");
-            await controller.SubmitAsync("Partial stop fixture", new(Environment.CurrentDirectory));
-            fixture.Session.Emit(new TextDelta(fixture.Session.Turn, "Keep this partial reply"));
-            await WaitAsync(() => HasText(view, "Keep this partial reply"));
-            await controller.InterruptAsync();
-            await WaitAsync(() => HasText(view, "Stopped. Partial reply kept.") && HasText(view, "Keep this partial reply"));
-            await controller.SubmitAsync("Fail fixture", new(Environment.CurrentDirectory));
-            fixture.Session.Emit(new TurnFailed(fixture.Session.Turn, "Safe fixture failure"));
-            await WaitAsync(() => HasText(view, "Failed") && HasText(view, "Safe fixture failure"));
-            if (!Environment.GetCommandLineArgs().Contains("--timeline-only"))
-            {
-                await RequestLayoutChecks.RunAsync(window);
-                _result = await RequestFocusChecks.RunAsync(window);
-            }
-            Console.WriteLine($"Native single-tool timeline rendered {activeFrames} active frames; waiting and completed frames stayed static. Motion enabled={moving}.");
-        }
-        catch (Exception error) { Console.Error.WriteLine(error); _result = 1; }
-        finally { window.Close(); await ProgramActivityChecks.ShutdownTestDispatcherQueueAsync(); app.Exit(); }
+    private static async Task CheckAgentTimelineAsync(Window window)
+    {
+        var fixture = new Harness();
+        await using var controller = new AgentSessionController(fixture);
+        var view = new AgentTimelineView { Width = 480, HorizontalAlignment = HorizontalAlignment.Left };
+        controller.Changed += () => view.Update(controller, controller.CurrentTask, true);
+        window.Content = new Grid { RequestedTheme = ElementTheme.Dark, Background = new SolidColorBrush(Microsoft.UI.Colors.Black), Children = { view } };
+        window.Activate();
+        await controller.SubmitAsync("Run a fixture", new(Environment.CurrentDirectory));
+        await WaitAsync(() => HasText(view, "Working"));
+        var requestText = Descendants(view).OfType<TextBlock>().Single(t => t.Text == "Run a fixture");
+        if (requestText.FontWeight != Microsoft.UI.Text.FontWeights.Normal) throw new Exception("User prompt must remain regular weight.");
+        fixture.Session.Emit(new TextDelta(fixture.Session.Turn, "Primary fixture answer"));
+        await WaitAsync(() => HasText(view, "Primary fixture answer"));
+        var answerText = Descendants(view).OfType<TextBlock>().Single(t => t.Text == "Primary fixture answer");
+        if (Equals(requestText.Foreground, answerText.Foreground)) throw new Exception("Prompt and answer need distinct visual hierarchy.");
+        if (!Descendants(view).OfType<ProgressRing>().Any(p => p.Visibility == Visibility.Visible && p.Width >= 20 && p.Height >= 20)) throw new Exception("Quiet work needs a visible progress affordance.");
+        using (var elapsedTimeout = new CancellationTokenSource(TimeSpan.FromSeconds(6)))
+            while (!Descendants(view).OfType<TextBlock>().Any(t => t.Text.StartsWith("Working · 0:")))
+                await Task.Delay(100, elapsedTimeout.Token);
+        fixture.Session.Emit(new ToolStarted(fixture.Session.Turn, "one", "terminal", ToolCategory.Command, "fixture", "fixture command"));
+        fixture.Session.Emit(new TextDelta(fixture.Session.Turn, ""));
+        await WaitAsync(() => controller.Timeline.Entries.OfType<TimelineWorkGroup>().Any());
+        await WaitAsync(() => ShowsText(view, "pending"));
+        if (ShowsText(view, "running")) throw new Exception("A requested call with no reported execution must not say running.");
+
+        var moving = new UISettings().AnimationsEnabled && !new AccessibilitySettings().HighContrast;
+        var activity = Descendants(view).OfType<Border>().First(b => Descendants(b).OfType<ActivityLabel>().Any(label => HasText(label, "pending")));
+        // Sample the displayed pixels, because the shimmer belongs to the compositor and RenderTargetBitmap misses it.
+        var activeFrames = await ActivityPixelCapture.SampleAsync(window, activity, 8);
+        if (moving ? activeFrames < 2 : activeFrames != 1 || Shimmering(activity)) throw new Exception($"Single-tool activity rendered {activeFrames} distinct frames; motion enabled={moving}.");
+        var approval = Guid.NewGuid();
+        fixture.Session.Emit(new ApprovalRequest(fixture.Session.Turn, approval, "Fixture approval", "one"));
+        await WaitAsync(() => controller.State == AgentState.WaitingForApproval);
+        await WaitAsync(() => ShowsText(view, "awaiting approval"));
+        if (Descendants(view).OfType<TextBlock>().Any(t => t.Style == AgentUi.Style("AgentBodyText") && t.Text.Length == 0 && IsVisible(t)))
+            throw new Exception("An empty assistant message rendered a blank reply row.");
+        if (ShowsText(view, "running") || ShowsText(view, "pending")) throw new Exception("The gated call must say awaiting approval, not running or pending.");
+        if (await SampleAsync(activity, 3) != 1 || Shimmering(activity)) throw new Exception("Waiting-for-approval activity kept animating.");
+        await controller.RespondAsync(new(approval, true));
+        fixture.Session.Emit(new ToolExecuting(fixture.Session.Turn, "one"));
+        await WaitAsync(() => ShowsText(view, "running"));
+        if (ShowsText(view, "awaiting approval")) throw new Exception("An approved, executing call kept its approval label.");
+        fixture.Session.Emit(new ToolCompleted(fixture.Session.Turn, "one", WorkStatus.Succeeded));
+        fixture.Session.Emit(new TurnCompleted(fixture.Session.Turn));
+        await WaitAsync(() => controller.State == AgentState.Idle);
+        await WaitAsync(() => HasText(view, "Done"));
+        if (await SampleAsync(activity, 3) != 1 || Shimmering(activity)) throw new Exception("Completed activity kept animating.");
+        await controller.SubmitAsync("Stop fixture", new(Environment.CurrentDirectory));
+        await controller.InterruptAsync();
+        await WaitAsync(() => HasText(view, "Stopped before any reply."));
+        if (Descendants(view).OfType<TextBlock>().Count(t => t.Text == "Stopped before any reply." && IsVisible(t)) != 1)
+            throw new Exception("Cancellation should show one Stopped outcome, not a duplicate status.");
+        await controller.SubmitAsync("Partial stop fixture", new(Environment.CurrentDirectory));
+        fixture.Session.Emit(new TextDelta(fixture.Session.Turn, "Keep this partial reply"));
+        await WaitAsync(() => HasText(view, "Keep this partial reply"));
+        await controller.InterruptAsync();
+        await WaitAsync(() => HasText(view, "Stopped. Partial reply kept.") && HasText(view, "Keep this partial reply"));
+        await controller.SubmitAsync("Fail fixture", new(Environment.CurrentDirectory));
+        fixture.Session.Emit(new TurnFailed(fixture.Session.Turn, "Safe fixture failure"));
+        await WaitAsync(() => HasText(view, "Failed") && HasText(view, "Safe fixture failure"));
+        Console.WriteLine($"Native single-tool timeline rendered {activeFrames} active frames; waiting and completed frames stayed static. Motion enabled={moving}.");
     }
 
     internal sealed class FakeMotionPreferences : IMotionPreferences

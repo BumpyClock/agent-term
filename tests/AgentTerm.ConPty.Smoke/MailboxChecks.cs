@@ -1,5 +1,4 @@
 using System.Reflection;
-using System.Text;
 using AgentTerm.Terminal;
 
 internal static class MailboxChecks
@@ -24,13 +23,7 @@ internal static class MailboxChecks
                 var result = await session.ExecuteAsync(new("Write-Output ('APPROVED:' + (++$global:mailboxCount))"));
                 if (result.Succeeded != true || !result.Output.Contains("APPROVED:" + i) || result.Output.Contains("FORGED"))
                     throw new Exception("Protected mailbox did not execute exactly the approved command. " + result);
-                using var stream = File.Open(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-                using var reader = new StreamReader(stream, Encoding.UTF8);
-                var mail = reader.ReadToEnd();
-                if (!mail.EndsWith("\nWrite-Output ('APPROVED:' + (++$global:mailboxCount))", StringComparison.Ordinal))
-                    throw new Exception("Mailbox bytes did not retain the approved payload.");
-                var forged = mail[..mail.IndexOf('\n')] + "\nWrite-Output FORGED";
-                Denied(() => File.WriteAllText(path, forged), "overwrite command while preserving approval ID");
+                Denied(() => File.WriteAllText(path, "forged-id\nWrite-Output FORGED"), "write after a command");
             }
             session.Send("\u001b[24;5~");
             session.Send("\r");

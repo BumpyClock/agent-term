@@ -22,7 +22,7 @@ internal static class OutputFairnessChecks
         var profile = new ShellProfile("output-fairness", "Output fairness", executable,
             prefix + "--transport-hold-fixture", Environment.CurrentDirectory);
         await using var session = new TerminalSession(80, 24, profile);
-        var parse = Parser(session);
+        Action<ReadOnlyMemory<byte>> parse = session.ProcessOutput;
         var connection = Field<ConPtyConnection>(session, "_connection");
         connection.OutputReceived -= parse;
         var ready = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -80,9 +80,8 @@ internal static class OutputFairnessChecks
         try
         {
             if (!entered.Wait(TimeSpan.FromSeconds(10))) throw new TimeoutException("Worker did not start.");
-            var parse = Parser(session);
             var payload = Encoding.UTF8.GetBytes(new string('x', 16384) + "FINAL");
-            await Task.Run(() => parse(payload)).WaitAsync(TimeSpan.FromSeconds(10));
+            await Task.Run(() => session.ProcessOutput(payload)).WaitAsync(TimeSpan.FromSeconds(10));
             if (!session.ReadText().Contains("FINAL")) throw new Exception("Output parsing depended on a blocked session operation.");
         }
         finally { release.Set(); }
@@ -100,7 +99,7 @@ internal static class OutputFairnessChecks
             var payload = Encoding.UTF8.GetBytes(initial + new string('\0', 2048 - Encoding.UTF8.GetByteCount(initial) - offset) + sequence);
             var expectedStream = Field<TerminalProtocolStream>(expected, "_stream");
             expectedStream.Write(payload);
-            Parser(actual)(payload);
+            actual.ProcessOutput(payload);
             if (actual.ReadText() != expected.ReadText() || actual.Title != expected.Title ||
                 !actual.ReadProgramStatuses().Select(status => status with { UpdatedAt = default })
                     .SequenceEqual(expected.ReadProgramStatuses().Select(status => status with { UpdatedAt = default })))
@@ -111,9 +110,9 @@ internal static class OutputFairnessChecks
                 throw new Exception("Parser slice changed the presented frame or synchronized-output boundary at byte offset " + offset);
             var tail = "\u001b[?2026l\r\nFINAL🙂\u001b[3";
             expectedStream.Write(Encoding.UTF8.GetBytes(tail));
-            Parser(actual)(Encoding.UTF8.GetBytes(tail));
+            actual.ProcessOutput(Encoding.UTF8.GetBytes(tail));
             expectedStream.Write("2mGREEN"u8);
-            Parser(actual)("2mGREEN"u8.ToArray());
+            actual.ProcessOutput("2mGREEN"u8.ToArray());
             actualFrame = actual.ReadFrame();
             expectedFrame = expected.ReadFrame();
             if (actual.ReadText() != expected.ReadText() || !actualFrame.Cells.SequenceEqual(expectedFrame.Cells) || actualFrame.Cursor != expectedFrame.Cursor)
@@ -122,9 +121,6 @@ internal static class OutputFairnessChecks
     }
 
     private static T Field<T>(TerminalSession session, string name) => (T)typeof(TerminalSession).GetField(name, PrivateInstance)!.GetValue(session)!;
-
-    private static Action<ReadOnlyMemory<byte>> Parser(TerminalSession session) =>
-        typeof(TerminalSession).GetMethod("ProcessOutput", PrivateInstance)!.CreateDelegate<Action<ReadOnlyMemory<byte>>>(session);
 
     private static string FrameText(TerminalFrame frame) => string.Join("\n", Enumerable.Range(0, frame.Rows)
         .Select(row => string.Concat(frame.Cells.Skip(row * frame.Columns).Take(frame.Columns).Select(cell => cell.Text))));

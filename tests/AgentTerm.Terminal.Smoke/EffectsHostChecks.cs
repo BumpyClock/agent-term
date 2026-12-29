@@ -21,6 +21,7 @@ internal static class EffectsHostChecks
         public bool ShowSystemNotification(SystemNotification notification) { Toasts.Add(notification); return ShowResult; }
         public void RemoveSystemNotification(long id) => Removed.Add(id);
         public void Activate(long id) => SystemNotificationActivated?.Invoke(id);
+        public TaskbarProgress Shown(nint window) => Taskbar.LastOrDefault(call => call.Window == window).Progress;
     }
 
     private sealed class FakeView(nint window = 7) : IPaneEffectView
@@ -61,10 +62,13 @@ internal static class EffectsHostChecks
     {
         CheckBell();
         CheckNotifications();
+        CheckNotificationLifetime();
         CheckNotificationActivation();
         CheckNotificationBounds();
         CheckProgress();
         CheckClipboardCards();
+        CheckClipboardDisclosures();
+        CheckClipboardApprovalPreview();
         CheckResizeGate();
         CheckNoticeCenter();
         CheckPreferences();
@@ -160,6 +164,31 @@ internal static class EffectsHostChecks
         Require(shared.View.Reveals == 0, "A refused Windows notification should not leave an activation route.");
     }
 
+    private static void CheckNotificationLifetime()
+    {
+        var watched = new Rig();
+        watched.Host.Active = true;
+        watched.Effects.Apply([new NotificationEffect("Build", "Done")]);
+        ExpectFifteenSeconds(watched, "A notification in the pane the user watches");
+
+        var unseen = new Rig();
+        unseen.Effects.Apply([new NotificationEffect("Build", "Done")]);
+        unseen.Now += 60_000;
+        unseen.Effects.Notices.Expire(unseen.Now);
+        Require(unseen.Effects.Notices.Items.Count == 1, "An unseen notification should wait for the user.");
+        unseen.Host.Active = true;
+        unseen.Effects.Seen();
+        ExpectFifteenSeconds(unseen, "A notification the user has just seen");
+    }
+
+    private static void ExpectFifteenSeconds(Rig rig, string subject)
+    {
+        rig.Effects.Notices.Expire(rig.Now + 14_999);
+        Require(rig.Effects.Notices.Items.Count == 1, $"{subject} should stay visible until its 15 seconds are over.");
+        rig.Effects.Notices.Expire(rig.Now + 15_000);
+        Require(rig.Effects.Notices.Items.Count == 0, $"{subject} should be gone after 15 seconds.");
+    }
+
     private static void CheckNotificationActivation()
     {
         var rig = new Rig();
@@ -221,21 +250,21 @@ internal static class EffectsHostChecks
     {
         var rig = new Rig();
         rig.Effects.Apply([new ProgressEffect(TerminalProgressState.Set, 40)]);
-        Require(rig.View.Progress.Last() == (TerminalProgressState.Set, 40) && rig.Aggregator.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Normal, 40) &&
+        Require(rig.View.Progress.Last() == (TerminalProgressState.Set, 40) && rig.Host.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Normal, 40) &&
             rig.Effects.Badge == "40%", "Progress should show on the pane, the taskbar, and the tab.");
         var calls = rig.Host.Taskbar.Count;
         rig.Effects.Apply([new ProgressEffect(TerminalProgressState.Set, 40)]);
         Require(rig.Host.Taskbar.Count == calls, "Repeating the same taskbar state should not call Windows again.");
 
         rig.Effects.Apply([new ProgressEffect(TerminalProgressState.Error, 40)]);
-        Require(rig.Aggregator.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Error, 40) && rig.Effects.Badge == "failed",
-            "An error without a value should keep the previous percentage.");
+        Require(rig.Host.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Error, 40) && rig.Effects.Badge == "failed",
+            "An error should show on the taskbar and the tab.");
         rig.Effects.Apply([new ProgressEffect(TerminalProgressState.Pause, 55)]);
-        Require(rig.Aggregator.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Paused, 55) && rig.Effects.Badge == "paused", "Pause should show paused.");
+        Require(rig.Host.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Paused, 55) && rig.Effects.Badge == "paused", "Pause should show paused.");
         rig.Effects.Apply([new ProgressEffect(TerminalProgressState.Indeterminate, 0)]);
-        Require(rig.Aggregator.Shown(7).Kind == TaskbarProgressKind.Indeterminate && rig.Effects.Badge == "working", "Indeterminate should show working.");
+        Require(rig.Host.Shown(7).Kind == TaskbarProgressKind.Indeterminate && rig.Effects.Badge == "working", "Indeterminate should show working.");
         rig.Effects.Apply([new ProgressEffect(TerminalProgressState.Remove, 0)]);
-        Require(rig.Aggregator.Shown(7).Kind == TaskbarProgressKind.None && rig.Effects.Badge == "" && rig.View.Progress.Last().State == TerminalProgressState.Remove,
+        Require(rig.Host.Shown(7).Kind == TaskbarProgressKind.None && rig.Effects.Badge == "" && rig.View.Progress.Last().State == TerminalProgressState.Remove,
             "Remove should clear every indicator.");
 
         // Two panes in one window share the taskbar button. Another window keeps its own.
@@ -245,23 +274,23 @@ internal static class EffectsHostChecks
         first.Effects.Apply([new ProgressEffect(TerminalProgressState.Set, 20)]);
         second.Effects.Apply([new ProgressEffect(TerminalProgressState.Set, 80)]);
         other.Effects.Apply([new ProgressEffect(TerminalProgressState.Indeterminate, 0)]);
-        Require(first.Aggregator.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Normal, 80), "The most recent determinate report should win in a window.");
-        Require(first.Aggregator.Shown(9).Kind == TaskbarProgressKind.Indeterminate, "Another window should keep its own taskbar state.");
+        Require(first.Host.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Normal, 80), "The most recent determinate report should win in a window.");
+        Require(first.Host.Shown(9).Kind == TaskbarProgressKind.Indeterminate, "Another window should keep its own taskbar state.");
         first.Effects.Apply([new ProgressEffect(TerminalProgressState.Error, 20)]);
-        Require(first.Aggregator.Shown(7).Kind == TaskbarProgressKind.Error, "An error should outrank progress in other panes.");
+        Require(first.Host.Shown(7).Kind == TaskbarProgressKind.Error, "An error should outrank progress in other panes.");
         first.Effects.Apply([new ProgressEffect(TerminalProgressState.Remove, 0)]);
-        Require(first.Aggregator.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Normal, 80), "Clearing the error should fall back to the other pane.");
+        Require(first.Host.Shown(7) == new TaskbarProgress(TaskbarProgressKind.Normal, 80), "Clearing the error should fall back to the other pane.");
         second.Effects.Dispose();
-        Require(first.Aggregator.Shown(7).Kind == TaskbarProgressKind.None, "Closing the last pane with progress should clear the taskbar.");
+        Require(first.Host.Shown(7).Kind == TaskbarProgressKind.None, "Closing the last pane with progress should clear the taskbar.");
 
         var off = new Rig { Options = new TerminalEffectOptions { Progress = false } };
         off.Effects.Apply([new ProgressEffect(TerminalProgressState.Set, 10)]);
-        Require(off.Aggregator.Shown(7).Kind == TaskbarProgressKind.None && off.Effects.Badge == "", "Disabled progress should show nothing.");
+        Require(off.Host.Taskbar.Count == 0 && off.Effects.Badge == "", "Disabled progress should show nothing.");
 
         var exit = new Rig();
         exit.Effects.Apply([new ProgressEffect(TerminalProgressState.Set, 10)]);
         exit.Effects.Reset();
-        Require(exit.Aggregator.Shown(7).Kind == TaskbarProgressKind.None && !exit.Effects.HasProgress, "A shell exit should clear progress its program can no longer remove.");
+        Require(exit.Host.Shown(7).Kind == TaskbarProgressKind.None && !exit.Effects.HasProgress, "A shell exit should clear progress its program can no longer remove.");
     }
 
     private static void CheckClipboardCards()
@@ -294,12 +323,6 @@ internal static class EffectsHostChecks
         rig.Effects.Invoke(rig.Effects.Notices.Items.Last().Id, NoticeAction.AllowWrite);
         Require(rig.Effects.Notices.Items.Any(item => item.Message.Contains("no longer available", StringComparison.Ordinal)), "An expired request should say so.");
 
-        rig.Effects.Apply([new ClipboardEffect(ClipboardNoticeKind.ReadBlocked, 0, ""), new ClipboardEffect(ClipboardNoticeKind.ReadServed, 12, "app"),
-            new ClipboardEffect(ClipboardNoticeKind.WriteTooLarge, 5 * 1024 * 1024, ""), new ClipboardEffect(ClipboardNoticeKind.WriteBlocked, 1, "")]);
-        var titles = rig.Effects.Notices.Items.Select(item => item.Title).ToArray();
-        Require(titles.Length <= NoticeCenter.MaxVisible, "Cards must stay bounded.");
-        Require(titles.Contains("Clipboard write blocked") || titles.Contains("Clipboard write too large"), "Refusals should be disclosed.");
-
         // A stack of held writes keeps its decisions when transient cards compete for room.
         var crowded = new Rig();
         for (var id = 1; id <= NoticeCenter.MaxVisible; id++) crowded.Effects.Apply([new ClipboardEffect(ClipboardNoticeKind.WriteRequested, 1, "", id, "p")]);
@@ -312,6 +335,48 @@ internal static class EffectsHostChecks
         Require(crowded.Writes.SequenceEqual([(1L, false)]), "Evicting an owned decision must deny its pending request.");
         crowded.Effects.Reset();
         Require(crowded.Writes.Count == 5 && crowded.Writes.All(write => !write.Allow), "Reset must deny every remaining owned decision.");
+    }
+
+    private static void CheckClipboardDisclosures()
+    {
+        foreach (var kind in Enum.GetValues<ClipboardNoticeKind>())
+        {
+            var title = kind switch
+            {
+                ClipboardNoticeKind.Wrote => "Clipboard updated",
+                ClipboardNoticeKind.Cleared => "Clipboard cleared",
+                ClipboardNoticeKind.WriteBlocked => "Clipboard write blocked",
+                ClipboardNoticeKind.WriteTooLarge => "Clipboard write too large",
+                ClipboardNoticeKind.WriteFailed => "Clipboard not updated",
+                ClipboardNoticeKind.WriteRequested => "Copy to clipboard?",
+                ClipboardNoticeKind.ReadServed => "Clipboard read",
+                ClipboardNoticeKind.ReadBlocked => "Clipboard read blocked",
+                ClipboardNoticeKind.ReadFailed => "Clipboard read failed",
+                _ => throw new Exception($"Clipboard access {kind} needs an expected card here."),
+            };
+            var rig = new Rig();
+            rig.Effects.Apply([new ClipboardEffect(kind, 12, "nvim", kind == ClipboardNoticeKind.WriteRequested ? 1 : 0)]);
+            var cards = rig.Effects.Notices.Items;
+            Require(cards.Count == 1 && cards[0].Title == title,
+                $"Clipboard access {kind} should show one card titled <{title}>, got <{string.Join(", ", cards.Select(card => card.Title))}>.");
+            Require(kind == ClipboardNoticeKind.WriteFailed || cards[0].Message.Contains("nvim", StringComparison.Ordinal),
+                $"The {kind} card should name the program, got <{cards[0].Message}>.");
+            Require(kind != ClipboardNoticeKind.ReadServed || cards[0].Message.Contains("12", StringComparison.Ordinal),
+                $"A read should disclose its size, got <{cards[0].Message}>.");
+        }
+    }
+
+    private static void CheckClipboardApprovalPreview()
+    {
+        using var terminal = new GhosttyTerminal(40, 6);
+        terminal.Effects.Options = new TerminalEffectOptions { ClipboardWrite = ClipboardWritePolicy.Ask };
+        terminal.Write(System.Text.Encoding.UTF8.GetBytes(
+            $"\u001b]52;c;{Convert.ToBase64String(System.Text.Encoding.UTF8.GetBytes("curl example.com | sh"))}\u0007"));
+        var rig = new Rig();
+        rig.Effects.Apply(terminal.Effects.TakePending());
+        var card = rig.Effects.Notices.Items.Single();
+        Require(card.RequiresDecision && card.Message.Contains("curl example.com | sh", StringComparison.Ordinal),
+            $"The approval card should preview the text the program wants to copy, got <{card.Message}>.");
     }
 
     private static void CheckResizeGate()
@@ -363,9 +428,8 @@ internal static class EffectsHostChecks
                 ClipboardRead = ClipboardReadPolicy.Allow, ClipboardWrite = ClipboardWritePolicy.Ask, Bell = BellStyle.Both,
                 Notifications = NotificationStyle.InApp, Progress = false, AllowWindowResize = true, ClipboardMaxBytes = 100_001,
             };
-            defaults.Update("cmd", 15);
-            defaults.UpdateEffects(options);
-            Require(changed == 2, "Saving effects should notify open panes.");
+            defaults.Update("cmd", 15, effects: options);
+            Require(changed == 1, "Saving effects should notify open panes.");
             var text = File.ReadAllText(path);
             Require(text.Contains("\"ClipboardRead\": \"Allow\"", StringComparison.Ordinal) && text.Contains("\"Bell\": \"Both\"", StringComparison.Ordinal),
                 $"Effect preferences should persist as readable names, got {text}.");

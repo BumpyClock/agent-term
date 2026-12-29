@@ -6,7 +6,35 @@ using System.Text;
 internal static class Program
 {
     [STAThread]
-    private static void Main(string[] args)
+    private static int Main(string[] args)
+    {
+        var checks = new CheckRunner(args);
+        var requested = checks.Option("--output");
+        var output = Path.GetFullPath(requested ?? "artifacts");
+        using var device = CanvasDevice.GetSharedDevice();
+        checks.Add("smooth-scroll", () => SmoothScrollRasterChecks.Run(device));
+        checks.Add("fidelity", () => FidelityRasterChecks.Run(device));
+        checks.Add("decorations", () => DecorationRunChecks.Run(device, requested));
+        checks.Add("search", () => SearchRasterChecks.Run(device));
+        checks.Add("acrylic-recipe", () => AcrylicRecipeChecks.Run(device));
+        checks.Add("frame-colors", () => WithSample(device, (terminal, image) => AssertFrameColors(terminal, image, output)));
+        checks.Add("cursor-shapes", () => WithSample(device, AssertCursorShapes));
+        checks.Add("ime-hides-cursor", () => WithSample(device, AssertImeHidesCursor));
+        checks.Add("selection", () => WithSample(device, (terminal, image) => AssertSelection(terminal, image, output)));
+        checks.Add("acrylic-background", () => WithSample(device, AssertAcrylicBackground));
+        checks.Add("theme-colors", () => AssertThemeColors(device, output));
+        checks.Add("osc-cursor-text", () => AssertOscCursorText(device));
+        checks.Add("background-continuity", () => AssertBackgroundContinuity(device));
+        checks.Add("glyph-clipping", () => GlyphClippingChecks.Run(device));
+        checks.Add("text-runs", () => TextRunRasterChecks.Run(device));
+        checks.Add("box-glyphs", () => BoxGlyphChecks.Run(device));
+        checks.Add("grid-geometry", () => GridGeometryChecks.Run(device));
+        checks.Add("kitty-image", () => KittyImageRenderChecks.Run(device));
+        checks.Add("raster-worker", () => RasterWorkerChecks.Run(device));
+        return checks.RunAsync().GetAwaiter().GetResult();
+    }
+
+    private static void WithSample(CanvasDevice device, Action<GhosttyTerminal, CanvasRenderTarget> check)
     {
         using var terminal = new GhosttyTerminal(40, 12);
         terminal.Write(Encoding.UTF8.GetBytes("\x1b[38;2;230;230;230;48;2;12;12;12m\x1b[2J\x1b[H" +
@@ -15,44 +43,12 @@ internal static class Program
             "\x1b[5;1H\x1b[1mBold\x1b[0m  \x1b[3mItalic\x1b[0m  \x1b[4mUnderline\x1b[0m" +
             "\x1b[7;1HUnicode: café 界 🙂 e\u0301" +
             "\x1b]12;#abcdef\x07\x1b[10;4H\x1b[2 q\x1b[?25h"));
-        using var device = CanvasDevice.GetSharedDevice();
-        if (args.Contains("--decorations-only"))
-        {
-            DecorationRunChecks.Run(device, args.SkipWhile(arg => arg != "--decorations-only").Skip(1).FirstOrDefault());
-            return;
-        }
-        if (args.Contains("--images-only"))
-        {
-            KittyImageRenderChecks.Run(device);
-            return;
-        }
-        if (args.Contains("--glyph-clipping-only"))
-        {
-            GlyphClippingChecks.Run(device);
-            return;
-        }
-        if (args.Contains("--text-runs-only"))
-        {
-            TextRunRasterChecks.Run(device);
-            return;
-        }
-        if (args.Contains("--box-glyphs-only"))
-        {
-            BoxGlyphChecks.Run(device);
-            return;
-        }
-        if (args.Contains("--raster-worker-only"))
-        {
-            RasterWorkerChecks.Run(device);
-            return;
-        }
-        SmoothScrollRasterChecks.Run(device);
-        if (args.Contains("--smooth-scroll-only")) return;
-        FidelityRasterChecks.Run(device);
-        DecorationRunChecks.Run(device);
-        SearchRasterChecks.Run(device);
-        AcrylicRecipeChecks.Run(device);
         using var image = new CanvasRenderTarget(device, 400, 240, 96);
+        check(terminal, image);
+    }
+
+    private static void AssertFrameColors(GhosttyTerminal terminal, CanvasRenderTarget image, string outputDirectory)
+    {
         Draw(image, terminal.ReadFrame(), true);
         AssertPixel(image, 1, 41, 240, 30, 40, "truecolor red background");
         AssertPixel(image, 41, 41, 30, 220, 80, "truecolor green background");
@@ -60,11 +56,11 @@ internal static class Program
         AssertPixel(image, 35, 190, 171, 205, 239, "block cursor");
         if (!image.GetPixelColors(0, 0, 180, 20).Any(c => c.R > 100 && c.G > 100 && c.B > 100))
             throw new Exception("Renderer did not draw the title glyphs.");
+        Save(image, outputDirectory, "renderer-smoke.png");
+    }
 
-        var output = Path.GetFullPath(args.FirstOrDefault() ?? "artifacts/renderer-smoke.png");
-        Directory.CreateDirectory(Path.GetDirectoryName(output)!);
-        image.SaveAsync(output, CanvasBitmapFileFormat.Png).AsTask().GetAwaiter().GetResult();
-
+    private static void AssertCursorShapes(GhosttyTerminal terminal, CanvasRenderTarget image)
+    {
         terminal.Write("\x1b[6 q"u8);
         Draw(image, terminal.ReadFrame(), true);
         AssertPixel(image, 30, 190, 171, 205, 239, "bar cursor");
@@ -87,8 +83,15 @@ internal static class Program
         AssertPixel(image, 35, 190, background.R, background.G, background.B, "unfocused cursor hollow center");
         if (!image.GetPixelColors(30, 180, 10, 20).Any(c => c.R > 100 && c.G > 100 && c.B > 100))
             throw new Exception("Unfocused cursor outline must remain visible while blink phase is off.");
-        Draw(image, hidden, true);
+    }
+
+    private static void AssertImeHidesCursor(GhosttyTerminal terminal, CanvasRenderTarget image)
+    {
+        terminal.Write("\x1b[?25l"u8);
+        Draw(image, terminal.ReadFrame(), true);
         var withoutCursor = image.GetPixelColors();
+        terminal.Write("\x1b[?25h\x1b[1 q"u8);
+        var blinking = terminal.ReadFrame();
         foreach (var shape in Enum.GetValues<TerminalCursorShape>())
         foreach (var focused in new[] { false, true })
         {
@@ -98,7 +101,10 @@ internal static class Program
             if (!image.GetPixelColors().SequenceEqual(withoutCursor))
                 throw new Exception($"IME caret suppression must hide the {shape} terminal cursor and preserve all cell rendering, focused={focused}.");
         }
+    }
 
+    private static void AssertSelection(GhosttyTerminal terminal, CanvasRenderTarget image, string outputDirectory)
+    {
         terminal.BeginSelection(2, 2);
         terminal.ExtendSelection(5, 2);
         terminal.EndSelection();
@@ -108,11 +114,14 @@ internal static class Program
         if (selectedRed != selectedGreen || (selectedRed.R == 240 && selectedRed.G == 30 && selectedRed.B == 40))
             throw new Exception("Selection must visibly highlight cells across different terminal backgrounds.");
         AssertPixel(image, 1, 41, 240, 30, 40, "unselected cell beside selection");
-        var selectionOutput = Path.Combine(Path.GetDirectoryName(output)!, "selection-smoke.png");
-        image.SaveAsync(selectionOutput, CanvasBitmapFileFormat.Png).AsTask().GetAwaiter().GetResult();
+        Save(image, outputDirectory, "selection-smoke.png");
         terminal.ClearSelection();
         Draw(image, terminal.ReadFrame(), true);
         AssertPixel(image, 21, 41, 240, 30, 40, "original background after clearing selection");
+    }
+
+    private static void AssertAcrylicBackground(GhosttyTerminal terminal, CanvasRenderTarget image)
+    {
         terminal.Write("\x1b[0m\x1b[12;40H\x1b[K\x1b[?25l"u8);
         var acrylicFrame = terminal.ReadFrame();
         if (acrylicFrame.Cells[^1].Background != acrylicFrame.Background)
@@ -127,16 +136,6 @@ internal static class Program
         Draw(image, terminal.ReadFrame(), true);
         if (image.GetPixelColors(391, 221, 1, 1)[0].A != 255)
             throw new Exception("Switching back to solid must restore an opaque background.");
-        AssertThemeColors(device, Path.GetDirectoryName(output)!);
-        AssertOscCursorText(device);
-        AssertBackgroundContinuity(device);
-        GlyphClippingChecks.Run(device);
-        TextRunRasterChecks.Run(device);
-        BoxGlyphChecks.Run(device);
-        GridGeometryChecks.Run(device);
-        KittyImageRenderChecks.Run(device);
-        RasterWorkerChecks.Run(device);
-        Console.WriteLine($"Renderer pixel checks passed. Snapshot: {output}");
     }
 
     private static void AssertThemeColors(CanvasDevice device, string outputDirectory)
@@ -171,8 +170,7 @@ internal static class Program
             if (!cursorPixels.Any(c => c.R == theme.Cursor.R && c.G == theme.Cursor.G && c.B == theme.Cursor.B) ||
                 !cursorPixels.Any(c => c.R == cursorText.R && c.G == cursorText.G && c.B == cursorText.B))
                 throw new Exception($"{theme.Name} must render the block cursor and its text using the theme colors.");
-            image.SaveAsync(Path.Combine(outputDirectory, $"theme-{theme.Id}.png"), CanvasBitmapFileFormat.Png)
-                .AsTask().GetAwaiter().GetResult();
+            Save(image, outputDirectory, $"theme-{theme.Id}.png");
         }
     }
 
@@ -224,6 +222,12 @@ internal static class Program
                 }
             }
         }
+    }
+
+    private static void Save(CanvasRenderTarget image, string directory, string name)
+    {
+        Directory.CreateDirectory(directory);
+        image.SaveAsync(Path.Combine(directory, name), CanvasBitmapFileFormat.Png).AsTask().GetAwaiter().GetResult();
     }
 
     private static void Draw(CanvasRenderTarget target, TerminalFrame frame, bool cursorPhase)

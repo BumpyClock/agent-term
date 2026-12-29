@@ -23,25 +23,28 @@ static class LifecycleChecks
             await wait(() => controller.CanSubmit);
             terminal = new Terminal();
             await controller.SubmitAsync("replacement", location);
-            Check(first.Disposed && harness.Sessions.Count == 2 && ReferenceEquals(harness.Binding, terminal), "Same-cwd terminal replacement must rebind tools.");
+            Check(first.Disposed && harness.Sessions.Count == 2 && ReferenceEquals(harness.Opened?.Terminal, terminal), "Same-cwd terminal replacement must rebind tools.");
             var second = harness.Sessions.Last();
             second.StopRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
             Task? reentrantStop = null;
+            var reentered = false;
             void OnChanged()
             {
-                if (controller.State == AgentState.Interrupting) reentrantStop = controller.InterruptAsync();
+                if (controller.State != AgentState.Interrupting || reentered) return;
+                reentered = true;
+                reentrantStop = controller.InterruptAsync();
             }
             controller.Changed += OnChanged;
             var stop = controller.InterruptAsync();
             controller.Changed -= OnChanged;
             var repeated = controller.InterruptAsync();
-            Check(ReferenceEquals(stop, reentrantStop), "Stop is published before Changed can reenter it.");
-            Check(ReferenceEquals(stop, repeated) && second.InterruptCalls == 1, "Running Stop is single-flight.");
+            Check(second.InterruptCalls == 1, "Repeated Stop, also from a change notification, must interrupt the provider once.");
+            Check(reentrantStop is not null && !stop.IsCompleted && !reentrantStop.IsCompleted && !repeated.IsCompleted, "Every Stop caller waits for the provider.");
             second.Emit(new TurnInterrupted(second.Turn));
             await wait(() => controller.CanSubmit);
             await controller.SubmitAsync("after stop", location);
             second.StopRelease.SetException(new IOException("Old interruption failed."));
-            await Task.WhenAll(stop, repeated);
+            await Task.WhenAll(stop, repeated, reentrantStop!);
             Check(!second.Disposed && controller.State == AgentState.Running, "Late Stop failure must not dispose or finish the new turn.");
             second.Emit(new TurnCompleted(second.Turn));
             await wait(() => controller.CanSubmit);
@@ -49,6 +52,7 @@ static class LifecycleChecks
             second.Fail(new IOException("Native idle drain expired."));
             await wait(() => controller.State == AgentState.Failed);
             Check(second.Disposed, "Unusable native session must be discarded before retry admission.");
+            Check(controller.Timeline.Entries.OfType<TimelineMessage>().Any(m => m.Turn == second.Turn && m.Role == MessageRole.Failure && m.Text == "Native idle drain expired."), "A lost session must tell the user why, in its own turn.");
             await controller.SubmitAsync("fresh session", location);
             Check(harness.Sessions.Count == 3, "Retry after stream failure opens a fresh provider session.");
         }
@@ -62,13 +66,15 @@ static class LifecycleChecks
             Check(controller.HasActiveTurn && !controller.CanInterrupt, "Stopping retains turn ownership without offering a duplicate Stop.");
             Check(!controller.CanSubmit && !await controller.SubmitAsync("too soon", location), "Stop retains admission until startup unwinds.");
             var concurrentStop = controller.InterruptAsync();
-            Check(ReferenceEquals(stop, concurrentStop), "Concurrent startup Stop shares one operation.");
+            Check(!stop.IsCompleted && !concurrentStop.IsCompleted, "Every startup Stop caller waits until startup unwinds.");
             Check(harness.StartupToken.IsCancellationRequested, "Stop cancels the active startup token.");
             harness.Release.SetResult();
             await Task.WhenAll(stop, concurrentStop);
             Check(!await submission && controller.State == AgentState.Idle, "Canceled startup returns idle without sending.");
             Check(harness.Sessions.All(s => s.Disposed && s.Turn == Guid.Empty), "Late opened sessions are discarded without submitting.");
         }
+        await DirectoryChangeAsync(wait);
+        await SettledRequestAsync(location, wait);
         foreach (var failSubmit in new[] { false, true })
         {
             harness = new LifecycleHarness();
@@ -138,6 +144,53 @@ static class LifecycleChecks
         Console.WriteLine("Controller lifecycle and UI-context checks passed.");
         Console.WriteLine("Submission startup calls: discovery 0, open 1; availability failure and retry preserved.");
     }
+    private static async Task DirectoryChangeAsync(Func<Func<bool>, Task> wait)
+    {
+        var harness = new LifecycleHarness();
+        IHostTerminal terminal = new Terminal();
+        await using var controller = new AgentSessionController(harness, () => terminal);
+        var before = new AgentLocation(Path.Combine(Path.GetTempPath(), "before"));
+        var after = new AgentLocation(Path.Combine(Path.GetTempPath(), "after"));
+        await controller.SubmitAsync("first directory", before);
+        var first = harness.Sessions.Single();
+        Check(harness.Opened?.Location == before && controller.Location == before, "The first turn opens in the shell's directory.");
+        first.Emit(new TurnCompleted(first.Turn));
+        await wait(() => controller.CanSubmit);
+        Check(await controller.SubmitAsync("second directory", after), "A turn after a directory change is admitted.");
+        Check(harness.Opened?.Location == after && ReferenceEquals(harness.Opened.Terminal, terminal) && controller.Location == after, "A turn after a directory change must run in the new directory.");
+        Check(first.Disposed && harness.Sessions.Count == 2 && harness.Sessions[1].Turn != Guid.Empty && first.Turn != harness.Sessions[1].Turn, "The new turn must go to the session for the new directory only.");
+    }
+    private static async Task SettledRequestAsync(AgentLocation location, Func<Func<bool>, Task> wait)
+    {
+        var harness = new FakeHarness();
+        await using var controller = new AgentSessionController(harness);
+        var session = harness.Session;
+        await controller.SubmitAsync("ends early", location);
+        var stale = new ApprovalRequest(session.Turn, Guid.NewGuid(), "stale command", "stale-call");
+        session.Emit(stale);
+        await wait(() => controller.Request == stale);
+        session.Emit(new TurnFailed(session.Turn, "provider failed"));
+        await wait(() => controller.State == AgentState.Failed);
+        Check(controller.Request is null && !controller.AwaitsApproval("stale-call"), "An approval must disappear with the turn that asked for it.");
+        Check(!await controller.RespondAsync(new(stale.Request, true)) && session.Responses.Count == 0, "An approval from a finished turn must not be answerable.");
+        await controller.SubmitAsync("next", location);
+        var fresh = new ApprovalRequest(session.Turn, Guid.NewGuid(), "fresh command");
+        session.Emit(fresh);
+        await wait(() => controller.State == AgentState.WaitingForApproval);
+        Check(controller.Request == fresh, "The next turn must show its own approval, not a leftover one.");
+
+        var pending = new ApprovalRequest(session.Turn, Guid.NewGuid(), "pending command", "pending-call");
+        session.Emit(pending);
+        await wait(() => controller.AwaitsApproval("pending-call"));
+        session.StopRelease = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        var stop = controller.InterruptAsync();
+        Check(controller.State == AgentState.Interrupting && controller.Request is null && !controller.AwaitsApproval("pending-call"), "Stop must withdraw pending approvals before the provider settles.");
+        Check(!await controller.RespondAsync(new(fresh.Request, true)) && session.Responses.Count == 0, "An approval must not be granted after Stop.");
+        session.Emit(new TurnInterrupted(session.Turn));
+        await wait(() => controller.CanSubmit);
+        session.StopRelease.SetResult();
+        await stop;
+    }
     private sealed class Terminal : IHostTerminal
     {
         public Task<TerminalExecutionResult> ExecuteAsync(TerminalExecutionRequest request, CancellationToken cancellationToken = default) => Task.FromResult(new TerminalExecutionResult(TerminalExecutionStatus.Completed));
@@ -151,7 +204,7 @@ static class LifecycleChecks
         public TaskCompletionSource Release { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public CancellationToken StartupToken;
         public List<FakeSession> Sessions { get; } = [];
-        public IHostTerminal? Binding;
+        public AgentOptions? Opened;
         public Task<HarnessDescription> DescribeAsync(AgentLocation location, CancellationToken cancellationToken = default)
         {
             DescribeCalls++;
@@ -162,7 +215,7 @@ static class LifecycleChecks
             OpenCalls++;
             if (OpenFailure is { } failure) throw new InvalidOperationException(failure);
             if (BlockOpen) { StartupToken = cancellationToken; Entered.SetResult(); await Release.Task; }
-            Binding = options.Terminal;
+            Opened = options;
             var session = new FakeSession(); Sessions.Add(session); return session;
         }
     }

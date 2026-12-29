@@ -46,7 +46,7 @@ public sealed class CopilotHarness : IAgentHarness
             await client.StartAsync(cancellationToken);
             var auth = await client.GetAuthStatusAsync(cancellationToken);
             if (!auth.IsAuthenticated) throw new InvalidOperationException(SignInMessage);
-            var adapter = new Session(client);
+            var adapter = new Session(async (config, token) => new NativeSession(client, await client.CreateSessionAsync(config, token)));
             await adapter.OpenAsync(options, cancellationToken);
             return adapter;
         }
@@ -57,18 +57,32 @@ public sealed class CopilotHarness : IAgentHarness
             throw new InvalidOperationException($"Copilot unavailable. {ex.Message}", ex);
         }
     }
-    internal sealed class Session(CopilotClient? client,
-        Func<AgentPrompt, CancellationToken, Task>? send = null,
-        Func<CancellationToken, Task>? abort = null,
+    internal interface INativeSession : IAsyncDisposable
+    {
+        IDisposable Subscribe(Action<SessionEvent> handler);
+        Task SendAsync(MessageOptions message, CancellationToken cancellationToken);
+        Task AbortAsync(CancellationToken cancellationToken);
+    }
+    private sealed class NativeSession(CopilotClient client, CopilotSession session) : INativeSession
+    {
+        public IDisposable Subscribe(Action<SessionEvent> handler) => session.On(handler);
+        public Task SendAsync(MessageOptions message, CancellationToken cancellationToken) => session.SendAsync(message, cancellationToken);
+        public Task AbortAsync(CancellationToken cancellationToken) => session.AbortAsync(cancellationToken);
+        public async ValueTask DisposeAsync()
+        {
+            await session.DisposeAsync();
+            await client.DisposeAsync();
+        }
+    }
+    internal sealed class Session(Func<SessionConfig, CancellationToken, Task<INativeSession>> connect,
         TimeSpan? drainTimeout = null,
-        IHostTerminal? terminal = null,
         Func<Task>? approvalContinuation = null) : IAgentSession
     {
         private readonly AgentEventMailbox _events = new();
         internal const int ReconciliationLimit = 1024;
         private readonly Dictionary<Guid, TaskCompletionSource<AgentResponse>> _requests = [];
         private readonly CancellationTokenSource _lifetime = new();
-        private CopilotSession? _native;
+        private INativeSession? _native;
         private readonly object _gate = new();
         private Task? _dispose;
         private bool _unusable;
@@ -90,13 +104,13 @@ public sealed class CopilotHarness : IAgentHarness
                 Cancellation.Dispose();
             }
         }
-        private IHostTerminal? _terminal = terminal;
+        private IHostTerminal? _terminal;
         private readonly HashSet<Task<TerminalExecutionResult>> _executions = [];
         private IDisposable? _subscription;
         public async Task OpenAsync(AgentOptions options, CancellationToken cancellationToken)
         {
             _terminal = options.Terminal;
-            _native = await client!.CreateSessionAsync(new SessionConfig
+            _native = await connect(new SessionConfig
             {
                 WorkingDirectory = options.Location.Path,
                 Model = options.Model,
@@ -128,13 +142,13 @@ public sealed class CopilotHarness : IAgentHarness
                     return new UserInputResponse { Answer = reply.Answer ?? "", WasFreeform = !choices.Contains(reply.Answer) };
                 },
             }, cancellationToken);
-            _subscription = _native.On<SessionEvent>(OnEvent);
+            _subscription = _native.Subscribe(OnEvent);
         }
-        internal async Task<bool> RequestPermissionAsync(string detail, string? callId) =>
+        private async Task<bool> RequestPermissionAsync(string detail, string? callId) =>
             (await RequestAsync((turn, id) => new ApprovalRequest(turn, id, detail, callId))).Approved;
-        internal Task<AgentResponse> RequestInputAsync(string question, string[] choices, bool allowFreeform) =>
+        private Task<AgentResponse> RequestInputAsync(string question, string[] choices, bool allowFreeform) =>
             RequestAsync((turn, id) => new QuestionRequest(turn, id, question, choices, allowFreeform));
-        internal async Task<TerminalExecutionResult> RunInTerminalAsync(string command, string callId)
+        private async Task<TerminalExecutionResult> RunInTerminalAsync(string command, string callId)
         {
             Turn owner;
             Task<AgentResponse> approval;
@@ -215,7 +229,7 @@ public sealed class CopilotHarness : IAgentHarness
             owner.MessageIdCharacters += id.Length;
             return response;
         }
-        internal void OnEvent(SessionEvent item)
+        private void OnEvent(SessionEvent item)
         {
             lock (_gate) OnEventCore(item);
         }
@@ -289,8 +303,7 @@ public sealed class CopilotHarness : IAgentHarness
             }
             try
             {
-                if (send is not null) await send(prompt, cancellationToken);
-                else await _native!.SendAsync(new MessageOptions { Prompt = prompt.Text }, cancellationToken);
+                await _native!.SendAsync(new MessageOptions { Prompt = prompt.Text }, cancellationToken);
             }
             catch
             {
@@ -332,7 +345,7 @@ public sealed class CopilotHarness : IAgentHarness
                 lock (_gate)
                 {
                     if (!ReferenceEquals(_active, owner)) return;
-                    aborting = abort is not null ? abort(timeout.Token) : _native!.AbortAsync(timeout.Token);
+                    aborting = _native!.AbortAsync(timeout.Token);
                 }
                 await aborting.WaitAsync(timeout.Token);
                 await owner.Idle.Task.WaitAsync(timeout.Token);
@@ -368,7 +381,6 @@ public sealed class CopilotHarness : IAgentHarness
             lock (_gate) executions = _executions.ToArray();
             try { await Task.WhenAll(executions); } catch (OperationCanceledException) { }
             if (_native is not null) await _native.DisposeAsync();
-            if (client is not null) await client.DisposeAsync();
             _events.Complete(); _lifetime.Dispose();
         }
     }

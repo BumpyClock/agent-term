@@ -142,17 +142,33 @@ internal static class GridGeometryChecks
             var firstKey = TerminalSurface.CursorOverlayGeometry(first, cursor.Column, cursor.Row, 1);
             var nextKey = TerminalSurface.CursorOverlayGeometry(next, cursor.Column, cursor.Row, 1);
             Expect(firstKey.Bounds == nextKey.Bounds, "Fixture must move inside one rounded overlay bounds bucket.");
-            Expect(firstKey != nextKey && nextKey.GridTop == next.Top,
-                "Resize and fractional scrolling must change the overlay geometry key at the exact grid origin.");
-            using var oldRaster = new CanvasRenderTarget(device, 40, 140, 96);
-            using var newRaster = new CanvasRenderTarget(device, 40, 140, 96);
-            using (var drawing = oldRaster.CreateDrawingSession())
-                TerminalSurface.DrawFrame(drawing, frame, CellWidth, CellHeight, true, true, gridTop: (float)firstKey.GridTop);
-            using (var drawing = newRaster.CreateDrawingSession())
-                TerminalSurface.DrawFrame(drawing, frame, CellWidth, CellHeight, true, true, gridTop: (float)nextKey.GridTop);
-            Expect(!oldRaster.GetPixelBytes().AsSpan().SequenceEqual(newRaster.GetPixelBytes()),
-                "A stationary cursor must move its raster when only the exact grid origin changes.");
+            Expect(firstKey != nextKey, "Resize and fractional scrolling must repaint the cursor overlay inside unchanged bounds.");
+            AssertCursorFollowsGrid(device, frame, first, firstKey);
+            AssertCursorFollowsGrid(device, frame, next, nextKey);
         }
+    }
+
+    private static void AssertCursorFollowsGrid(CanvasDevice device, TerminalFrame frame, TerminalGridGeometry geometry, (Rect Bounds, double GridTop) overlay)
+    {
+        const int Width = 40, Height = 140;
+        using var image = new CanvasRenderTarget(device, Width, Height, 96);
+        using (var drawing = image.CreateDrawingSession())
+            TerminalSurface.DrawFrame(drawing, frame, CellWidth, CellHeight, true, true, gridTop: (float)overlay.GridTop);
+        var pixels = image.GetPixelColors();
+        double mass = 0, center = 0;
+        for (var y = 0; y < Height; y++)
+        for (var x = 0; x < Width; x++)
+        {
+            var ink = pixels[y * Width + x].R - Background.R;
+            if (ink <= 0) continue;
+            mass += ink;
+            center += ink * (y + 0.5);
+            Expect(x >= overlay.Bounds.Left && x < overlay.Bounds.Right && y >= overlay.Bounds.Top && y < overlay.Bounds.Bottom,
+                $"The cursor overlay {overlay.Bounds} must contain the whole cursor, but it paints ({x},{y}).");
+        }
+        Expect(mass > 0, "The cursor overlay fixture must draw a cursor.");
+        var expected = geometry.RowTop(frame.Cursor.Row) + CellHeight / 2;
+        Expect(Math.Abs(center / mass - expected) < 0.1, $"The cursor must sit on its row at y={expected:0.00}, got {center / mass:0.00}.");
     }
 
     private static TerminalFrame Frame(int rows, int columns, TerminalViewport viewport, Func<int, TerminalColor> background, TerminalCursor cursor)

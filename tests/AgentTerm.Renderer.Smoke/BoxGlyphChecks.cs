@@ -34,6 +34,22 @@ internal static class BoxGlyphChecks
         "┊┆╎┋     ",
     ];
 
+    // Each line glyph and its up, right, down and left arms, transcribed from the Unicode character names.
+    // 0 is no arm, 1 light or single, 2 heavy, 3 double.
+    private static readonly string[] Lines =
+    [
+        "─0101 ━0202 │1010 ┃2020 ┌0110 ┍0210 ┎0120 ┏0220 ┐0011 ┑0012 ┒0021 ┓0022",
+        "└1100 ┕1200 ┖2100 ┗2200 ┘1001 ┙1002 ┚2001 ┛2002 ├1110 ┝1210 ┞2110 ┟1120",
+        "┠2120 ┡2210 ┢1220 ┣2220 ┤1011 ┥1012 ┦2011 ┧1021 ┨2021 ┩2012 ┪1022 ┫2022",
+        "┬0111 ┭0112 ┮0211 ┯0212 ┰0121 ┱0122 ┲0221 ┳0222 ┴1101 ┵1102 ┶1201 ┷1202",
+        "┸2101 ┹2102 ┺2201 ┻2202 ┼1111 ┽1112 ┾1211 ┿1212 ╀2111 ╁1121 ╂2121 ╃2112",
+        "╄2211 ╅1122 ╆1221 ╇2212 ╈1222 ╉2122 ╊2221 ╋2222 ═0303 ║3030 ╒0310 ╓0130",
+        "╔0330 ╕0013 ╖0031 ╗0033 ╘1300 ╙3100 ╚3300 ╛1003 ╜3001 ╝3003 ╞1310 ╟3130",
+        "╠3330 ╡1013 ╢3031 ╣3033 ╤0313 ╥0131 ╦0333 ╧1303 ╨3101 ╩3303 ╪1313 ╫3131",
+        "╬3333 ╴0001 ╵1000 ╶0100 ╷0010 ╸0002 ╹2000 ╺0200 ╻0020 ╼0201 ╽1020 ╾0102",
+        "╿2010",
+    ];
+
     internal static void Run(CanvasDevice device)
     {
         var installed = CanvasTextFormat.GetSystemFontFamilies().ToHashSet(StringComparer.OrdinalIgnoreCase);
@@ -49,10 +65,14 @@ internal static class BoxGlyphChecks
             foreach (var column in new[] { 1, 3, 5 }) AssertVertical(setup, raster, column, 2, 4);
             AssertArcReachesEdges(setup, raster);
             AssertBlocks(setup, raster);
-            AssertDiagonalsStayInCell(setup, setup.Render(Edges, "Consolas", 0));
+            var inked = setup.Render(Edges, "Consolas", 0);
+            AssertDiagonalsStayInCell(setup, inked);
             var edges = setup.Render(Edges, "Consolas");
+            if (Enumerable.Range(setup.X(1), setup.X(2) - setup.X(1)).All(x => Enumerable.Range(setup.Y(1), setup.Y(2) - setup.Y(1)).All(y => inked[x, y] == edges[x, y])))
+                throw new Exception($"Diagonals must have smoothed edges at {setup}.");
             AssertEighthBlocksKeepInk(setup, edges);
             AssertDashesStaySeparate(setup, edges);
+            AssertLineJoins(setup);
             foreach (var family in new[] { "Cascadia Mono", "MS Gothic" }.Where(installed.Contains))
                 if (!setup.Render(Box, family).SequenceEqual(raster))
                     throw new Exception($"Box glyphs must not depend on the font: {family} differs from Consolas at {setup}.");
@@ -157,6 +177,82 @@ internal static class BoxGlyphChecks
             if (runs != dashes || lit[ink[0], bottom - 1])
                 throw new Exception($"{Edges[9][column]} must draw {dashes} separate dashes at {setup}, got {runs}.");
         }
+    }
+
+    private readonly record struct Band(int Start, int End)
+    {
+        internal bool Contains(int value) => value >= Start && value < End;
+    }
+
+    private static void AssertLineJoins(Setup setup)
+    {
+        const int Header = 3, PerRow = 12;
+        var glyphs = Lines.SelectMany(line => line.Split(' ')).ToArray();
+        string[] screen =
+        [
+            .. "│┃║".Select(line => new string(line, Header + PerRow)),
+            .. glyphs.Chunk(PerRow).Select(row => "─━═" + string.Concat(row.Select(glyph => glyph[0])).PadRight(PerRow)),
+        ];
+        var lit = setup.Render(screen, "Consolas");
+        for (var index = 0; index < glyphs.Length; index++)
+        {
+            var (row, column) = (Header + index / PerRow, Header + index % PerRow);
+            Band[][] vertical = [[], .. Enumerable.Range(0, 3).Select(type => Bands(setup.X(column), setup.X(column + 1), x => lit[x, setup.Y(type)]))];
+            Band[][] horizontal = [[], .. Enumerable.Range(0, 3).Select(type => Bands(setup.Y(row), setup.Y(row + 1), y => lit[setup.X(type), y]))];
+            foreach (var bands in new[] { vertical, horizontal })
+                if (bands[1].Length != 1 || bands[2].Length != 1 || bands[3].Length != 2 || bands[2][0].End - bands[2][0].Start <= bands[1][0].End - bands[1][0].Start)
+                    throw new Exception($"Light, heavy and double lines must be one stroke, one thicker stroke and two strokes at {setup}.");
+            var arms = glyphs[index][1..].Select(digit => digit - '0').ToArray();
+            var (up, right, down, left) = (arms[0], arms[1], arms[2], arms[3]);
+            // Unicode does not say where in the middle an arm without a crossing line ends.
+            var openVertical = up != down && left == 0 && right == 0;
+            var openHorizontal = left != right && up == 0 && down == 0;
+            for (var y = setup.Y(row); y < setup.Y(row + 1); y++)
+            for (var x = setup.X(column); x < setup.X(column + 1); x++)
+            {
+                if (openVertical && horizontal[1][0].Contains(y) || openHorizontal && vertical[1][0].Contains(x)) continue;
+                var parts = new[]
+                {
+                    Arm(up, down, left, right, horizontal, vertical, y, x, fromStart: true),
+                    Arm(down, up, left, right, horizontal, vertical, y, x, fromStart: false),
+                    Arm(left, right, up, down, vertical, horizontal, x, y, fromStart: true),
+                    Arm(right, left, up, down, vertical, horizontal, x, y, fromStart: false),
+                };
+                var expected = parts.Any(part => part.Single) || parts.Any(part => part.Double) && !parts.Any(part => part.Gap);
+                if (lit[x, y] != expected)
+                    throw new Exception($"{glyphs[index][0]} must {(expected ? "ink" : "leave clear")} pixel {x - setup.X(column)},{y - setup.Y(row)} of its cell at {setup}.");
+            }
+        }
+    }
+
+    private static (bool Single, bool Double, bool Gap) Arm(int type, int opposite, int before, int after, Band[][] crossing, Band[][] own,
+        int along, int across, bool fromStart)
+    {
+        if (type == 0) return default;
+        var crossed = new[] { before, after }.Where(line => line != 0).DefaultIfEmpty(1).ToArray();
+        var reach = fromStart ? crossed.Max(line => crossing[line][^1].End) : crossed.Min(line => crossing[line][0].Start);
+        var inside = across >= own[type][0].Start && across < own[type][^1].End;
+        if (type == 3)
+        {
+            var gapReach = !crossed.Contains(3) ? reach : fromStart ? crossing[3][1].Start : crossing[3][0].End;
+            return (false, inside && Covers(reach), across >= own[3][0].End && across < own[3][1].Start && Covers(gapReach));
+        }
+        if (opposite == 0 && before == 3 && after == 3) reach = fromStart ? crossing[3][0].End : crossing[3][1].Start;
+        return (inside && Covers(reach), false, false);
+
+        bool Covers(int edge) => fromStart ? along < edge : along >= edge;
+    }
+
+    private static Band[] Bands(int start, int end, Func<int, bool> lit)
+    {
+        var bands = new List<Band>();
+        for (var index = start; index < end; index++)
+        {
+            if (!lit(index)) continue;
+            if (bands.Count != 0 && bands[^1].End == index) bands[^1] = bands[^1] with { End = index + 1 };
+            else bands.Add(new Band(index, index + 1));
+        }
+        return [.. bands];
     }
 
     private sealed record Setup(CanvasDevice Device, float Dpi, float CellWidth, float CellHeight, float GridTop)

@@ -1,5 +1,4 @@
 using System.Diagnostics;
-using System.Reflection;
 using System.Text;
 using AgentTerm.Terminal;
 
@@ -30,11 +29,9 @@ internal static class HistoryGapChecks
         var frame = terminal.ReadFrame();
         var highlights = terminal.PrepareSearchHighlightsSynchronously()!;
         Check(highlights.ContentVersion == frame.ContentVersion && highlights.ViewportOffset == frame.Viewport.Offset, "Highlights describe the captured viewport.");
-        Check(highlights.Spans.Length >= 3, $"All visible matches highlight, got {highlights.Spans.Length}.");
-        foreach (var span in highlights.Spans)
-            Check(CellsText(frame, span).Equals("foo", StringComparison.OrdinalIgnoreCase) || span.EndColumn == frame.Columns - 1 || span.StartColumn == 0,
-                $"Span {span} must cover match text, got <{CellsText(frame, span)}>.");
-        Check(highlights.Spans.Count(s => s.Selected) >= 1 && terminal.ReadSelectionText()!.Equals("foo", StringComparison.OrdinalIgnoreCase), "The native current match is marked and selected.");
+        TerminalSearchSpan[] visible = [new(0, 6, 8, false), new(1, 6, 8, false), new(2, 10, 11, true), new(3, 0, 0, true)];
+        Check(highlights.Spans.SequenceEqual(visible), "Every visible match highlights its exact cells, one span per wrapped row: " + string.Join(", ", highlights.Spans));
+        Check(terminal.ReadSelectionText() == "foo", "The current match is selected.");
         Check(ReferenceEquals(highlights, terminal.PrepareSearchHighlightsSynchronously()), "Unchanged state reuses the highlight snapshot.");
 
         terminal.ScrollTo(0);
@@ -49,13 +46,33 @@ internal static class HistoryGapChecks
         terminal.PrepareSearch("", false);
         Check(terminal.PrepareSearchHighlightsSynchronously() is null, "Clearing the query removes highlights.");
 
-        // A match wrapped across a soft wrap yields one span per row. "fo" ends row 30 and "o" starts row 31.
-        terminal.PrepareSearch("foo", false);
-        terminal.ScrollToBottom();
-        var bottom = terminal.ReadFrame();
-        var wrapped = terminal.PrepareSearchHighlightsSynchronously()!.Spans.Where(s => s.Row >= bottom.Rows - 2).ToArray();
-        Check(wrapped.Any(s => s.EndColumn == bottom.Columns - 1 && s.StartColumn == bottom.Columns - 2) && wrapped.Any(s => s.StartColumn == 0 && s.EndColumn == 0),
-            "A soft-wrapped match splits into per-row spans: " + string.Join(", ", wrapped));
+    }
+
+    private static async Task LiveWrappedHighlightAsync()
+    {
+        await using var session = new TerminalSession(12, 4);
+        session.ProcessOutput("foo\r\ntail xxxxxfoo"u8.ToArray());
+        Check((await session.FindAsync("foo", false)).Found, "Live highlight fixture needs a match.");
+        var spans = (await SearchFrameChecks.ReadHighlightedFrameAsync(session)).SearchHighlights!.Spans;
+        Check(spans.SequenceEqual([new(0, 0, 2, false), new(1, 10, 11, true), new(2, 0, 0, true)]),
+            "A live pane must highlight every cell of a soft-wrapped match: " + string.Join(", ", spans));
+    }
+
+    private static async Task ScrollingAsync()
+    {
+        await using var session = new TerminalSession(20, 4);
+        session.ProcessOutput(Encoding.UTF8.GetBytes(string.Join("\r\n", Enumerable.Range(0, 30).Select(i => $"line{i:D2}"))));
+        Check(TopRow() == "line26", $"A pane starts at its newest output, got <{TopRow()}>.");
+        session.ScrollLines(-5);
+        Check(TopRow() == "line21", $"Scrolling back five lines must move five lines, got <{TopRow()}>.");
+        session.ScrollLines(3);
+        Check(TopRow() == "line24", $"Scrolling forward three lines must move three lines, got <{TopRow()}>.");
+
+        string TopRow()
+        {
+            var frame = session.ReadFrame();
+            return string.Concat(frame.Cells.Take(frame.Columns).Select(cell => cell.Text)).TrimEnd();
+        }
     }
 
     private static void SemanticOutput()
@@ -110,9 +127,7 @@ internal static class HistoryGapChecks
     private static async Task SessionChecksAsync()
     {
         await using var session = new TerminalSession(40, 6);
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        var gate = typeof(TerminalSession).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        lock (gate) terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 40).Select(i => $"Needle {i:D2} needle\r\n"))));
+        session.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 40).Select(i => $"Needle {i:D2} needle\r\n"))));
 
         var first = await session.FindAsync("needle", true);
         Check(first.Found && first.SelectedOrdinal is { } a && first.Matches == 80, $"Found result reports its ordinal: {first}.");
@@ -124,25 +139,27 @@ internal static class HistoryGapChecks
         // Automatic refresh must not replace a selection the user made.
         session.BeginSelection(0, 0); session.ExtendSelection(3, 0); session.EndSelection();
         var userText = session.ReadSelectionText();
-        lock (gate) terminal.Write("more needle output\r\n"u8);
+        session.ProcessOutput("more needle output\r\n"u8.ToArray());
         var refresh = await session.FindAsync("Needle", false, true, retainSelection: true);
         Check(!refresh.Found && session.ReadSelectionText() == userText && refresh.Matches == 40, $"Refresh keeps the user selection: {refresh}, <{session.ReadSelectionText()}>.");
-        Check(session.ReadSearchHighlights() is { Spans.Length: > 0 }, "Highlights stay available while the user selection is kept.");
+        Check((await SearchFrameChecks.ReadHighlightedFrameAsync(session)).SearchHighlights is { Spans.Length: > 0 }, "Highlights stay available while the user selection is kept.");
 
         // Reflow moves the search-installed selection; refresh still recognizes it as the search's own match.
         session.ClearSelection();
         Check((await session.FindAsync("Needle", true, true)).Found, "Fixture needs a selected match before reflow.");
-        lock (gate) terminal.Resize(30, 6);
-        lock (gate) terminal.Write(Encoding.UTF8.GetBytes("after reflow" + Environment.NewLine));
+        await session.StopAsync();
+        session.Resize(30, 6);
+        session.ProcessOutput("after reflow\r\n"u8.ToArray());
         var afterReflow = await session.FindAsync("Needle", true, true, retainSelection: true);
         Check(afterReflow.Found && session.ReadSelectionText() == "Needle", $"Refresh after reflow keeps the search match: {afterReflow}, <{session.ReadSelectionText()}>.");
         Check((await session.FindAsync("Needle", true, true)).Found && session.ReadSelectionText() == "Needle", "Explicit navigation re-acquires after reflow.");
-        lock (gate) terminal.Resize(40, 6);
+        session.Resize(40, 6);
 
-        var history = await session.ExportHistoryAsync(TerminalExportFormat.Html);
-        string direct;
-        lock (gate) direct = terminal.ExportHistory(TerminalExportFormat.Html)!;
-        Check(history!.Text == direct, "Async export matches the formatter output.");
+        var history = await session.ExportHistoryAsync(TerminalExportFormat.Plain);
+        string[] rows = [.. Enumerable.Range(0, 40).Select(i => $"Needle {i:D2} needle"), "more needle output", "after reflow"];
+        Check(history!.Text.TrimEnd().ReplaceLineEndings("\n") == string.Join("\n", rows), "Async export must carry the whole history in order: <" + history.Text + ">.");
+        var html = (await session.ExportHistoryAsync(TerminalExportFormat.Html))!.Text;
+        Check(html.Contains('<') && rows.All(row => html.Contains(row)), "Async HTML export must carry every history row.");
         using (var cancellation = new CancellationTokenSource())
         {
             cancellation.Cancel();
@@ -157,35 +174,39 @@ internal static class HistoryGapChecks
 
         // Exact-case filtering cost over a large candidate set. Reported, not asserted against a fixed budget.
         await using var large = new TerminalSession(100, 30);
-        var largeTerminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(large)!;
-        largeTerminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 9000).Select(i => $"Needle {i:D5} needle row\r\n"))));
+        large.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 9000).Select(i => $"Needle {i:D5} needle row\r\n"))));
         var timer = Stopwatch.StartNew();
         var largeExact = await large.FindAsync("Needle", true, true);
         Check(largeExact.Found && largeExact.Matches == 9000, $"Large exact search: {largeExact}.");
         Console.WriteLine($"Exact-case search over {largeExact.Matches * 2} candidates: {timer.ElapsedMilliseconds} ms.");
 
-        // Frame captures feed the same native search between incremental slices. Feeding unchanged content must not
-        // restart or skip history, so the interleaved total equals an undisturbed one.
-        var interleavedFeeds = 0;
-        var interleaved = await large.FindAsync("needle row", false, progress: new Progress(_ => { if (large.ReadSearchHighlights() is not null) interleavedFeeds++; }));
+        var highlightedDuringSearch = false;
+        var interleaved = await large.FindAsync("needle row", false, progress: new Progress(value =>
+        {
+            if (!value.Complete) highlightedDuringSearch |= SearchFrameChecks.ReadHighlightedFrameAsync(large).GetAwaiter().GetResult().SearchHighlights is { Spans.Length: > 0 };
+        }));
         var undisturbed = await large.FindAsync("needle ROW", false);
-        Check(interleavedFeeds > 0 && interleaved.Matches == 9000 && undisturbed.Matches == 9000, $"Highlight feeds during search keep totals: {interleaved.Matches}/{undisturbed.Matches}, feeds {interleavedFeeds}.");
+        Check(highlightedDuringSearch, "Highlights must appear while a history search is still running.");
+        Check(interleaved.Matches == 9000 && undisturbed.Matches == 9000, $"Highlighting during search keeps totals: {interleaved.Matches}/{undisturbed.Matches}.");
         await large.FindAsync("", true);
-        Check(large.ReadSearchHighlights() is null, "Closing find clears highlights.");
+        Check(large.ReadFrame().SearchHighlights is null, "Closing find clears highlights.");
 
+        await LiveWrappedHighlightAsync();
+        await ScrollingAsync();
         await MixedCaseSearchAsync();
         await SearchBuffersReleasedAsync();
 
         await session.DisposeAsync();
-        try { session.ReadSearchHighlights(); throw new Exception("Disposed highlights must fail."); } catch (ObjectDisposedException) { }
+        try { session.ReadFrame(); throw new Exception("Reading a disposed session must fail."); } catch (ObjectDisposedException) { }
     }
+
+    private static byte[] MixedCaseRows() =>
+        Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 500).Select(i => $"{i:D3} Needle needle NEEDLE nEEDLE needle\r\n")));
 
     private static async Task MixedCaseSearchAsync()
     {
         await using var session = new TerminalSession(60, 8);
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        var gate = typeof(TerminalSession).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        lock (gate) terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 500).Select(i => $"{i:D3} Needle needle NEEDLE nEEDLE needle\r\n"))));
+        session.ProcessOutput(MixedCaseRows());
         var insensitive = await session.FindAsync("needle", true);
         var lower = await session.FindAsync("needle", true, true);
         var upper = await session.FindAsync("NEEDLE", true, true);
@@ -195,17 +216,14 @@ internal static class HistoryGapChecks
         Check(insensitive.Matches == 2500 && lower.Matches == 1000 && upper.Matches == 500 && title.Matches == 500 && absent is { Matches: 0, Found: false },
             $"Case-sensitive search counts only exact matches: {insensitive.Matches}/{lower.Matches}/{upper.Matches}/{title.Matches}/{absent.Matches}.");
 
-        bool[] Classify(TimeSpan budget)
+        static bool[] Classify(TimeSpan budget)
         {
-            lock (gate)
-            {
-                terminal.PrepareSearch("", false);
-                terminal.PrepareSearch("needle", true);
-                Check(terminal.Find("needle", true, true), "Classification fixture needs a match.");
-                var flags = new bool[terminal.SearchCount()];
-                for (var i = 0; i < flags.Length;) i = terminal.ClassifySearchCandidates(flags, i, budget);
-                return flags;
-            }
+            using var terminal = new GhosttyTerminal(60, 8);
+            terminal.Write(MixedCaseRows());
+            Check(terminal.Find("needle", true, true), "Classification fixture needs a match.");
+            var flags = new bool[terminal.SearchCount()];
+            for (var i = 0; i < flags.Length;) i = terminal.ClassifySearchCandidates(flags, i, budget);
+            return flags;
         }
         var direct = Classify(TimeSpan.MaxValue);
         var deferred = Classify(TimeSpan.Zero);
@@ -216,10 +234,8 @@ internal static class HistoryGapChecks
     private static async Task SearchBuffersReleasedAsync()
     {
         await using var session = new TerminalSession(100, 30);
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        var gate = typeof(TerminalSession).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
         var row = string.Concat(Enumerable.Repeat("aA ", 30));
-        lock (gate) terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 3000).Select(_ => row + "\r\n"))));
+        session.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 3000).Select(_ => row + "\r\n"))));
         static long Live() { GC.Collect(); GC.WaitForPendingFinalizers(); GC.Collect(); return GC.GetTotalMemory(true); }
         await session.FindAsync("warm", true, true);
         await session.FindAsync("", true);

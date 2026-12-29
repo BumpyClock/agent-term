@@ -16,8 +16,8 @@ internal static class ThemeChecks
         var dark = terminal.ReadFrame();
         terminal.SetLightTheme(true);
         var light = terminal.ReadFrame();
-        Check(light.Foreground == new TerminalColor(0x24, 0x24, 0x24) && light.Background == new TerminalColor(0xfa, 0xfa, 0xfa),
-            "Light mode must expose dark default text on a near-white terminal background.");
+        Check(Luminance(light.Background) > 0.8 && Luminance(light.Foreground) < 0.1 && Luminance(dark.Background) < 0.1 && Luminance(dark.Foreground) > 0.8,
+            "Light mode must show dark text on a near-white background, and dark mode the reverse.");
         Check(light.Cells[0].Foreground == light.Foreground && light.Cells[0].Background == light.Background,
             "Changing theme must recolor existing default cells.");
         Check(light.Cells[1].Foreground != dark.Cells[1].Foreground && light.Cells[1].Background != dark.Cells[1].Background,
@@ -43,7 +43,7 @@ internal static class ThemeChecks
         CheckCursorBackgroundOverride();
         CheckApplicationOverrides();
         CheckHistoryAndAlternateScreen();
-        CheckAnsiContrast();
+        CheckContrast();
         CheckSchemeReports();
     }
 
@@ -81,40 +81,34 @@ internal static class ThemeChecks
             Check(Encoding.UTF8.GetString(terminal.TakeResponses().Single()) ==
                 (systemLight ? "\x1b[?997;2n" : "\x1b[?997;1n"), "Scheme reports must follow the active slot.");
         }
-        foreach (var theme in TerminalThemes.All.Where(theme => theme.IsLight &&
-            theme.Id is not ("flexoki-light" or "catppuccin-latte")))
-        for (var index = 0; index < 16; index++)
-            Check((Luminance(theme.Background) + 0.05) / (Luminance(theme.Ansi[index]) + 0.05) >= 4.5,
-                $"{theme.Name} ANSI {index} must remain readable on its light background.");
     }
 
     private static void CheckNamedThemes()
     {
         using var terminal = new GhosttyTerminal(32, 2);
-        terminal.SetTheme(TerminalThemes.Resolve("midnight-dark", false));
+        var midnightTheme = TerminalThemes.Resolve("midnight-dark", false);
+        var paperTheme = TerminalThemes.Resolve("paper-light", true);
+        var oceanTheme = TerminalThemes.Resolve("ocean-dark", false);
+        terminal.SetTheme(midnightTheme);
         terminal.Write("D\x1b[31;44mI\x1b[0;38;2;10;20;30mR\x1b[0;38;5;196mE\x1b[0m"u8);
         var midnight = terminal.ReadFrame();
-        Check(midnight.Background == new TerminalColor(0x17, 0x19, 0x23) &&
-            midnight.Cells[1].Foreground == new TerminalColor(0xef, 0x87, 0x91),
+        Check(midnight.Background == midnightTheme.Background && midnight.Cells[1].Foreground == midnightTheme.Ansi[1],
             "Midnight must supply its background and ANSI red to Ghostty.");
         terminal.BeginSelection(0, 0);
         terminal.ExtendSelection(1, 0);
         terminal.EndSelection();
-        terminal.SetTheme(TerminalThemes.Resolve("paper-light", true));
+        terminal.SetTheme(paperTheme);
         var paper = terminal.ReadFrame();
-        Check(paper.Background == new TerminalColor(0xf5, 0xf0, 0xe6) &&
-            paper.Foreground == new TerminalColor(0x34, 0x30, 0x2a) &&
-            paper.Cells[1].Foreground == new TerminalColor(0x9e, 0x34, 0x34) &&
-            paper.Cells[1].Background == new TerminalColor(0x28, 0x5c, 0x86),
+        Check(paper.Cells[0].Background == paperTheme.Background && paper.Cells[0].Foreground == paperTheme.Foreground &&
+            paper.Cells[1].Foreground == paperTheme.Ansi[1] && paper.Cells[1].Background == paperTheme.Ansi[4],
             "A named theme switch must recolor default and indexed cells without new output.");
         Check(paper.HasSelection && terminal.ReadSelectionText() == "DI" &&
-            paper.SelectionBackground == new TerminalColor(0xd9, 0xc9, 0xaa) &&
-            paper.SelectionForeground == new TerminalColor(0x30, 0x2a, 0x22),
+            paper.SelectionBackground == paperTheme.SelectionBackground && paper.SelectionForeground == paperTheme.SelectionForeground,
             "Selections must survive a named theme switch and use its selection colors.");
         Check(paper.Cells[2].Foreground == new TerminalColor(10, 20, 30) &&
             paper.Cells[3].Foreground == new TerminalColor(255, 0, 0),
             "Named themes must preserve truecolor and the xterm extended palette.");
-        Check(paper.Cursor.Color == new TerminalColor(0x88, 0x53, 0x33) &&
+        Check(paper.Cursor.Color == paperTheme.Cursor &&
             paper.CursorText == paper.Background, "Named themes must expose cursor and cursor-text colors.");
         terminal.Write("\x1b[?996n"u8);
         Check(Encoding.UTF8.GetString(terminal.TakeResponses().Single()) == "\x1b[?997;2n",
@@ -131,13 +125,12 @@ internal static class ThemeChecks
                 "Named themes must retain foreground and background query replies.");
         }
         terminal.Write("\x1b]10;#112233\x07\x1b]4;1;#abcdef\x07"u8);
-        terminal.SetTheme(TerminalThemes.Resolve("ocean-dark", false));
+        terminal.SetTheme(oceanTheme);
         Check(terminal.ReadFrame().Foreground == new TerminalColor(0x11, 0x22, 0x33) &&
             terminal.ReadFrame().Cells[1].Foreground == new TerminalColor(0xab, 0xcd, 0xef),
             "Named theme changes must preserve OSC overrides.");
         terminal.Write("\x1b]110\x07\x1b]104;1\x07"u8);
-        Check(terminal.ReadFrame().Foreground == new TerminalColor(0xd7, 0xe9, 0xef) &&
-            terminal.ReadFrame().Cells[1].Foreground == new TerminalColor(0xee, 0x8c, 0x85),
+        Check(terminal.ReadFrame().Foreground == oceanTheme.Foreground && terminal.ReadFrame().Cells[1].Foreground == oceanTheme.Ansi[1],
             "OSC reset must reveal the latest named theme defaults.");
     }
 
@@ -170,8 +163,9 @@ internal static class ThemeChecks
             after.Cells.SequenceEqual(before.Cells), "OSC default, cursor, and palette overrides must survive host theme changes.");
         terminal.Write("\x1b]110\x1b\\\x1b]111\x1b\\\x1b]112\x1b\\\x1b]104;1\x1b\\"u8);
         var reset = terminal.ReadFrame();
-        Check(reset.Foreground == new TerminalColor(0x24, 0x24, 0x24) && reset.Background == new TerminalColor(0xfa, 0xfa, 0xfa) &&
-            reset.Cursor.Color == reset.Foreground && reset.Cells[1].Foreground == new TerminalColor(0xa4, 0, 0),
+        var light = TerminalThemes.Resolve("agent-light", true);
+        Check(reset.Foreground == light.Foreground && reset.Background == light.Background &&
+            reset.Cursor.Color == light.Cursor && reset.Cells[1].Foreground == light.Ansi[1],
             "Resetting application overrides must reveal the current host theme defaults.");
     }
 
@@ -192,7 +186,7 @@ internal static class ThemeChecks
             "Theme changes must recolor retained history while preserving scroll position and selection.");
         terminal.Write("\x1b[?1049h\x1b[Halt"u8);
         terminal.SetLightTheme(false);
-        Check(terminal.ReadFrame().Cells[0].Foreground == new TerminalColor(255, 255, 255), "The alternate screen must use the current theme.");
+        Check(terminal.ReadFrame().Cells[0].Foreground == before.Foreground, "The alternate screen must use the current theme.");
         terminal.Write("\x1b[?1049l"u8);
         terminal.ScrollTo(0);
         var restored = terminal.ReadFrame();
@@ -200,16 +194,36 @@ internal static class ThemeChecks
             restored.Cells[1].Foreground == before.Cells[1].Foreground, "The primary history must retain content and restore its dark palette.");
     }
 
-    private static void CheckAnsiContrast()
+    /// <summary>
+    /// WCAG AA floors: 4.5:1 for text and 3:1 for the cursor, measured on the colors each theme puts in a frame.
+    /// Branded palettes are verbatim upstream values that miss the ANSI and cursor floors, see docs/theme-sources.md.
+    /// </summary>
+    private static void CheckContrast()
     {
-        using var terminal = new GhosttyTerminal(20, 2);
-        terminal.SetLightTheme(true);
-        for (var index = 0; index < 16; index++)
-            terminal.Write(Encoding.UTF8.GetBytes($"\x1b[38;5;{index}mX"));
-        var frame = terminal.ReadFrame();
-        for (var index = 0; index < 16; index++)
-            Check((Luminance(frame.Background) + 0.05) / (Luminance(frame.Cells[index].Foreground) + 0.05) >= 4.5,
-                $"Light ANSI color {index} must meet 4.5:1 contrast for terminal text, including warning yellow.");
+        foreach (var theme in TerminalThemes.All)
+        {
+            using var terminal = new GhosttyTerminal(20, 2);
+            terminal.SetTheme(theme);
+            for (var index = 0; index < 16; index++) terminal.Write(Encoding.UTF8.GetBytes($"\x1b[38;5;{index}mX"));
+            terminal.Write("\x1b[0mD"u8);
+            terminal.BeginSelection(0, 0); terminal.ExtendSelection(1, 0); terminal.EndSelection();
+            var frame = terminal.ReadFrame();
+            var background = frame.Background;
+            Check(theme.IsLight == Luminance(background) > Luminance(frame.Foreground), $"{theme.Name} must match its appearance slot.");
+            Floor(frame.Cells[16].Foreground, background, 4.5, "text");
+            Floor(frame.SelectionForeground, frame.SelectionBackground, 4.5, "selected text");
+            if (theme.Id.StartsWith("flexoki-", StringComparison.Ordinal) || theme.Id.StartsWith("catppuccin-", StringComparison.Ordinal)) continue;
+            Floor(frame.Cursor.Color, background, 3, "cursor");
+            for (var index = theme.IsLight ? 0 : 1; index < 16; index++)
+                Floor(frame.Cells[index].Foreground, background, !theme.IsLight && index == 8 ? 3 : 4.5, $"ANSI {index}");
+
+            void Floor(TerminalColor color, TerminalColor behind, double minimum, string role)
+            {
+                var (a, b) = (Luminance(color) + 0.05, Luminance(behind) + 0.05);
+                var ratio = Math.Max(a, b) / Math.Min(a, b);
+                Check(ratio >= minimum, $"{theme.Name} {role} must have at least {minimum}:1 contrast, got {ratio:F2}:1.");
+            }
+        }
     }
 
     private static double Luminance(TerminalColor color)

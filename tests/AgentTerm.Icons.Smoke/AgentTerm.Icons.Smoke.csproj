@@ -14,6 +14,7 @@
   <ItemGroup>
     <PackageReference Include="Microsoft.Windows.SDK.BuildTools" Version="10.0.26100.7705" />
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="2.6.5" />
+    <Compile Include="../Shared/CheckRunner.cs" Link="CheckRunner.cs" />
     <Compile Include="../../src/AgentTerm.App/ExecutableIcon.cs" Link="ExecutableIcon.cs" />
   </ItemGroup>
 </Project>

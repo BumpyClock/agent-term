@@ -43,17 +43,6 @@ internal static class RenderChecks
         var resized = terminal.ReadFrame();
         Check(resized.Columns == 14 && resized.Rows == 4 && resized.Cells.Length == 56, "Resize must update the full grid.");
         Check(frame.Columns == 12 && frame.Cells[0].Text == "A", "Older frames must remain stable.");
-        terminal.Write("\x1b[?2026hchanged"u8);
-        Check(ReferenceEquals(resized, terminal.ReadFrame()), "Synchronized output must hold the previous frame.");
-        Check(terminal.PendingFrameRefreshDelay is { TotalMilliseconds: > 0 and <= 1000 },
-            "A held frame must expose its pending refresh delay to demand-driven callers.");
-        Thread.Sleep(1100);
-        var timedOut = terminal.ReadFrame();
-        Check(!ReferenceEquals(resized, timedOut), "A stalled synchronized update must refresh after the hold timeout.");
-        Check(terminal.PendingFrameRefreshDelay is null, "A timed-out hold must not keep scheduling recaptures.");
-        terminal.Write("\x1b[?2026l!"u8);
-        Check(!ReferenceEquals(timedOut, terminal.ReadFrame()), "Releasing synchronized output must capture pending changes.");
-        Check(terminal.PendingFrameRefreshDelay is null, "Releasing synchronized output must clear its refresh deadline.");
     }
 
     private static void CheckBackgroundPresence()
