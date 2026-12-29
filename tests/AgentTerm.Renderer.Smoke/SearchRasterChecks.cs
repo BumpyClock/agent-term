@@ -24,6 +24,7 @@ internal static class SearchRasterChecks
             var other = Tint(spans.Single(match => !match.Selected).StartColumn);
             var current = Tint(spans.Single(match => match.Selected).StartColumn);
             if (Difference(other, plain) < 16) throw new Exception($"A search match must stand out from plain cells, got {other} on {plain} ({context}).");
+            if (Difference(current, plain) < 16) throw new Exception($"The current match must stand out from plain cells, got {current} on {plain} ({context}).");
             if (Difference(current, other) < 16)
                 throw new Exception($"The current search match must look different from the other matches, got {current} and {other} ({context}).");
             Draw(frame with { SearchHighlights = null });

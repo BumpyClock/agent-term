@@ -79,8 +79,10 @@ internal sealed class CheckRunner(IEnumerable<string> args)
             var next = index + 1;
             try
             {
-                await using var deadline = new Timer(_ => EndBlockedRun(entry, next), null, entry.Timeout, Timeout.InfiniteTimeSpan);
-                await entry.Body();
+                await using (var deadline = new Timer(_ => EndBlockedRun(entry, next), null, entry.Timeout, Timeout.InfiniteTimeSpan))
+                {
+                    await entry.Body();
+                }
                 _passed++;
                 Console.WriteLine($"PASS {entry.Name} ({elapsed.Elapsed.TotalSeconds:F1} s)");
             }
