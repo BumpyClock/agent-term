@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -15,7 +16,6 @@ public sealed partial class GhosttyTerminal
     private EffectsNative.ResizeWindow _resizeCallback = null!;
     private EffectsNative.ClipboardWrite _clipboardWriteCallback = null!;
     private EffectsNative.ClipboardRead _clipboardReadCallback = null!;
-    private readonly EffectsNative.MimeReader _pasteReader = static (_, _, _) => false;
     private bool _effectsConfigured;
 
     /// <summary>Preferences, queue, and clipboard adapter for requests programs make through the terminal.</summary>
@@ -72,46 +72,84 @@ public sealed partial class GhosttyTerminal
     }
 
     /// <summary>
-    /// Encodes a user paste. When the program enabled Kitty paste events (mode 5522) this is a paste event and a later read
-    /// request is answered from <paramref name="text"/>. Otherwise it is the ordinary bracketed or plain paste.
+    /// Encodes a caller-approved paste. This keeps the programmatic paste contract of allowing multiline text.
     /// </summary>
-    public unsafe byte[] EncodeClipboardPaste(string text)
+    public byte[] EncodeClipboardPaste(string text)
+    {
+        TryEncodeClipboardPaste(text, out var bytes, allowUnsafe: true);
+        return bytes;
+    }
+
+    /// <summary>Returns false only when libghostty requires user confirmation. No bytes are returned on rejection.</summary>
+    internal unsafe bool TryEncodeClipboardPaste(string text, out byte[] bytes, bool allowUnsafe = false)
     {
         ThrowIfDisposed();
         ArgumentNullException.ThrowIfNull(text);
-        if (text.Length == 0 || !_effectsConfigured || !KittyPasteEventsEnabled()) return EncodePaste(text);
+        bytes = [];
+        if (text.Length == 0) return true;
 
-        Effects.RecordPaste(text);
-        var mime = "text/plain"u8.ToArray();
+        var mime = "text/plain"u8;
+        var utf8 = Encoding.UTF8.GetBytes(text);
         var before = _responses.Count;
-        bool pasted;
-        int result;
-        fixed (byte* mimePointer = mime)
+        try
         {
-            var mimeString = new EffectsNative.GhosttyString { Ptr = mimePointer, Length = (nuint)mime.Length };
-            var request = new EffectsNative.PasteRequest
+            bool pasted = false;
+            bool read;
+            int result;
+            fixed (byte* mimePointer = mime)
+            fixed (byte* textPointer = utf8)
             {
-                Size = (nuint)sizeof(EffectsNative.PasteRequest),
-                Location = 0,
-                Source = 0,
-                Mimes = &mimeString,
-                MimesLength = 1,
-                ReaderFunction = Marshal.GetFunctionPointerForDelegate(_pasteReader),
-            };
-            result = EffectsNative.ghostty_terminal_paste(_handle, &request, &pasted);
+                var mimeString = new EffectsNative.GhosttyString { Ptr = mimePointer, Length = (nuint)mime.Length };
+                var reader = new PasteReader { Data = textPointer, Length = (nuint)utf8.Length };
+                delegate* unmanaged[Cdecl]<PasteReader*, EffectsNative.GhosttyString, EffectsNative.GhosttyWriter, byte> readText = &ReadPasteText;
+                var request = new EffectsNative.PasteRequest
+                {
+                    Size = (nuint)sizeof(EffectsNative.PasteRequest),
+                    Location = (int)ClipboardLocation.Standard,
+                    Source = EffectsNative.PasteSourceClipboard,
+                    Mimes = &mimeString,
+                    MimesLength = 1,
+                    ReaderFunction = (IntPtr)readText,
+                    ReaderUserdata = (IntPtr)(&reader),
+                    AllowUnsafe = allowUnsafe ? (byte)1 : (byte)0,
+                };
+                result = EffectsNative.ghostty_terminal_paste(_handle, &request, &pasted);
+                read = reader.Read;
+            }
+            if (_callbackError is { } error)
+            {
+                _callbackError = null;
+                error.Throw();
+            }
+            if (result == EffectsNative.PasteRejected && !allowUnsafe) return false;
+            ThrowIfFailed(result, "Could not encode a libghostty-vt clipboard paste.");
+            if (!pasted) return true;
+
+            bytes = _responses.Count == before + 1 ? _responses[before] : _responses.Skip(before).SelectMany(static chunk => chunk).ToArray();
+            // Only a Kitty paste event writes output without reading the text. Retain it for the granted follow-up read.
+            if (!read) Effects.RecordPaste(text);
+            return true;
         }
-        GC.KeepAlive(_pasteReader);
-        if (result != 0 || !pasted) return [];
-        // The event reaches the program through the write_pty callback. Take it here so it is sent once, with the paste.
-        var written = _responses.GetRange(before, _responses.Count - before);
-        _responses.RemoveRange(before, written.Count);
-        return written.SelectMany(static bytes => bytes).ToArray();
+        finally
+        {
+            // Keep earlier replies queued and prevent any paste bytes from being sent a second time.
+            _responses.RemoveRange(before, _responses.Count - before);
+        }
     }
 
-    private bool KittyPasteEventsEnabled()
+    private unsafe struct PasteReader
     {
-        try { return ReadMode(5522); }
-        catch (InvalidOperationException) { return false; }
+        internal byte* Data;
+        internal nuint Length;
+        internal bool Read;
+    }
+
+    [UnmanagedCallersOnly(CallConvs = [typeof(CallConvCdecl)])]
+    private static unsafe byte ReadPasteText(PasteReader* reader, EffectsNative.GhosttyString mime, EffectsNative.GhosttyWriter writer)
+    {
+        reader->Read = true;
+        var write = (delegate* unmanaged[Cdecl]<IntPtr, byte*, nuint, byte>)writer.Write;
+        return write(writer.Userdata, reader->Data, reader->Length);
     }
 
     private unsafe void OnBell(IntPtr terminal, IntPtr userdata)
@@ -270,6 +308,7 @@ public sealed partial class GhosttyTerminal
 
         internal const int WriteSuccess = 0, WriteDenied = 1, WriteUnsupported = 2, WriteBusy = 3, WriteInvalidData = 4, WriteIoError = 5;
         internal const int ReadSuccess = 0, ReadDenied = 1, ReadUnsupported = 2, ReadBusy = 3, ReadIoError = 4;
+        internal const int PasteRejected = -7, PasteSourceClipboard = 0;
 
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void Bell(IntPtr terminal, IntPtr userdata);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void Notification(IntPtr terminal, IntPtr userdata, NotificationRequest* request);
@@ -277,9 +316,6 @@ public sealed partial class GhosttyTerminal
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ResizeWindow(IntPtr terminal, IntPtr userdata, ResizeWindowRequest* request);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ClipboardWrite(IntPtr terminal, IntPtr userdata, ClipboardWriteRequest* request);
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)] internal delegate void ClipboardRead(IntPtr terminal, IntPtr userdata, ClipboardReadRequest* request);
-        [UnmanagedFunctionPointer(CallingConvention.Cdecl)] [return: MarshalAs(UnmanagedType.U1)]
-        internal delegate bool MimeReader(IntPtr userdata, GhosttyString mime, GhosttyWriter writer);
-
         [StructLayout(LayoutKind.Sequential)]
         internal struct GhosttyString
         {

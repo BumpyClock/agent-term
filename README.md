@@ -61,6 +61,8 @@ Mouse-enabled terminal applications receive clicks, releases, motion, and wheel 
 
 On the alternate screen, the vertical wheel sends Up or Down cursor keys when the program enables alternate scroll (mode 1007) without mouse tracking. Normal scrollback resumes on the primary screen.
 
+When a paste could run commands, Agent Term shows a preview and defaults to **Cancel**. Multiline text goes through without a prompt when the program uses bracketed paste or Kitty paste events. A bracketed paste containing its own end marker still requires confirmation.
+
 IME input uses a native WinUI text input host positioned at the terminal cursor. Composition text stays local until committed, and terminal shortcuts defer to the input method during composition. Supplementary characters such as emoji are sent intact even when Windows delivers their UTF-16 halves separately. Automated checks cover text routing, composition state, and cursor suppression. Live ordinary text, Unicode, physical key input, and mouse selection pass. Real composition and candidate placement still require verification with an installed IME.
 
 ## Appearance and profiles

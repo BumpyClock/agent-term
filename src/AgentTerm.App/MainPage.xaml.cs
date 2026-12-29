@@ -1279,23 +1279,6 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         catch (Exception exception) { ShowClipboardFailure(exception); }
     }
 
-    private async Task PasteAsync(TerminalSession session)
-    {
-        if (_state != SessionState.Running) return;
-        try
-        {
-            var content = Clipboard.GetContent();
-            if (!content.Contains(StandardDataFormats.Text)) return;
-            var text = await content.GetTextAsync();
-            if (_session == session && _state == SessionState.Running)
-            {
-                await session.DispatchAsync(s => s.Paste(text));
-                RefreshLocalInput(session);
-            }
-        }
-        catch (Exception exception) { ShowClipboardFailure(exception); }
-    }
-
     private void ShowClipboardFailure(Exception exception)
     {
         ErrorBanner.Title = "Clipboard unavailable";

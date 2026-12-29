@@ -387,15 +387,19 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         }
     }
 
-    public void Paste(string text)
+    public void Paste(string text) => TryPasteFromClipboard(text, allowUnsafe: true);
+
+    /// <summary>False means no input was sent and the user must confirm before retrying.</summary>
+    public bool TryPasteFromClipboard(string text, bool allowUnsafe = false)
     {
         lock (_renderGate) using (_gate.Enter())
         {
             ThrowIfClosed();
-            if (InputBlocked) return;
-            var bytes = _terminal.EncodeClipboardPaste(text);
+            if (InputBlocked) return true;
+            if (!_terminal.TryEncodeClipboardPaste(text, out var bytes, allowUnsafe)) return false;
             if (bytes.Length != 0) PrepareInput();
             _connection.Send(bytes);
+            return true;
         }
     }
 
