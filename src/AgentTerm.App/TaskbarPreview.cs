@@ -91,7 +91,7 @@ internal sealed class TaskbarPreview : IDisposable
     {
         if (_proxy != 0) return true;
         const uint popup = 0x80000000, toolWindow = 0x80;
-        _proxy = CreateWindowExW(toolWindow, "STATIC", "Agent Term", popup, 0, 0, 1, 1, 0, 0, 0, 0);
+        _proxy = CreateWindowExW(toolWindow, "STATIC", "Agent Term" + App.BuildSuffix, popup, 0, 0, 1, 1, 0, 0, 0, 0);
         if (_proxy == 0) return false;
         int enabled = 1;
         if (DwmSetWindowAttribute(_proxy, HasIconicBitmap, in enabled, sizeof(int)) >= 0 &&

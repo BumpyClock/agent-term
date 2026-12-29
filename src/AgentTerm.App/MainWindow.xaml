@@ -4,8 +4,7 @@
     xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
     xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
     xmlns:primitives="using:Microsoft.UI.Xaml.Controls.Primitives"
-    xmlns:local="using:AgentTerm_App"
-    Title="AgentTerm">
+    xmlns:local="using:AgentTerm_App">
     <Grid x:Name="WindowRoot" PreviewKeyDown="WindowRoot_PreviewKeyDown">
         <Grid.Resources>
             <Style x:Key="PillTabStyle" TargetType="TabViewItem">
@@ -488,7 +487,7 @@
             <TabView.TabStripHeader>
                 <StackPanel Orientation="Horizontal" Spacing="8" Margin="12,0,12,0" VerticalAlignment="Center" IsHitTestVisible="False">
                     <Image x:Name="TitleBarAppIcon" Source="ms-appx:///Assets/AgentTerm.ico" Width="16" Height="16" AutomationProperties.AccessibilityView="Raw" />
-                    <TextBlock Text="AgentTerm" VerticalAlignment="Center" FontSize="{ThemeResource TabViewItemHeaderFontSize}"
+                    <TextBlock x:Name="TitleBarAppName" VerticalAlignment="Center" FontSize="{ThemeResource TabViewItemHeaderFontSize}"
                                Foreground="{ThemeResource TextFillColorPrimaryBrush}" />
                 </StackPanel>
             </TabView.TabStripHeader>

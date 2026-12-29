@@ -132,6 +132,10 @@ The avatar button sits at the right end of the title bar, beside the caption but
 
 Use Windows 10 version 2004 or newer, the .NET 11 SDK, and PowerShell. On x64, .NET 11 requires an x86-64-v2 CPU (SSE4.2 and POPCNT). The first build needs internet access to restore the Windows SDK and XAML tools through NuGet and download the native dependencies.
 
+To install for the current user, run `./scripts/build-native.ps1` on x64 or `./scripts/build-native.ps1 -Platform ARM64` on ARM64. Close Agent Term, then run `pwsh -File .\scripts\install.ps1 -Configuration Debug` or use `-Configuration Release`.
+
+Debug appears as **Agent Term (Dev)** in Start and adds **(Dev)** to window titles. Release removes the suffix. Both builds share settings and window state. The installer replaces the entire `%LOCALAPPDATA%\Programs\Agent Term` folder, so keep personal files elsewhere. The executable path stays the same, but Windows may cache the old taskbar label until you repin the app.
+
 On Windows x64, run the checks and start the app in x64 PowerShell.
 
 ```powershell

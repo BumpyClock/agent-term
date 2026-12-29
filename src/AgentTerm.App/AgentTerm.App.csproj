@@ -6,6 +6,9 @@
     <RootNamespace>AgentTerm_App</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon>Assets\AgentTerm.ico</ApplicationIcon>
+    <Product>Agent Term</Product>
+    <Product Condition="'$(Configuration)' == 'Debug'">Agent Term (Dev)</Product>
+    <AssemblyTitle>$(Product)</AssemblyTitle>
     <Platforms>x64;ARM64</Platforms>
     <PlatformTarget Condition="'$(PlatformTarget)' == ''">x64</PlatformTarget>
     <RuntimeIdentifier>win-$(PlatformTarget.ToLowerInvariant())</RuntimeIdentifier>

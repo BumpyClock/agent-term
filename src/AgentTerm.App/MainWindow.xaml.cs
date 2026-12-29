@@ -32,6 +32,7 @@ public sealed partial class MainWindow : Window
     public MainWindow()
     {
         InitializeComponent();
+        Title = TitleBarAppName.Text = App.DisplayName;
         _preview = new TaskbarPreview(WinRT.Interop.WindowNative.GetWindowHandle(this), DispatcherQueue, CollectPreviewRows);
         Tabs.TabItemsChanged += (_, _) => _preview.ScheduleRefresh();
         TerminalPreferences.Current.Changed += ConfigurePreview;
@@ -318,7 +319,7 @@ public sealed partial class MainWindow : Window
 
     // Taskbar and Alt+Tab read the window title, so it follows the selected tab.
     private void UpdateWindowTitle() =>
-        Title = (Tabs.SelectedItem as TabViewItem)?.Content is TerminalTab tab ? $"{tab.Title} - AgentTerm" : "AgentTerm";
+        Title = (Tabs.SelectedItem as TabViewItem)?.Content is TerminalTab tab ? $"{tab.Title} - {App.DisplayName}" : App.DisplayName;
 
     private async void Tabs_TabCloseRequested(TabView sender, TabViewTabCloseRequestedEventArgs args) =>
         await CloseTabAsync(args.Tab);
