@@ -40,7 +40,7 @@ public sealed partial class GhosttyTerminal
     private enum TerminalData
     {
         CursorY = 4, ActiveScreen = 6, Scrollbar = 9, MouseTracking = 11, Title = 12, WorkingDirectory = 13,
-        Selection = 31, Mode = 37, MouseShiftCapture = 43
+        Selection = 31, Mode = 37, VtGround = 38, MouseShiftCapture = 43
     }
     private const ushort CursorKeysMode = 1;
     private const ushort AlternateScrollMode = 1007;

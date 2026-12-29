@@ -172,7 +172,7 @@ The app is unpackaged and self-contained. Windows App SDK 2.6.5 is pinned. Packa
 - `src/AgentTerm.App/TerminalSurface.cs` draws cells, selection, and cursors with shared font metrics.
 - `src/AgentTerm.App/MainPage.Composer.cs` applies the saved terminal start position and owns native `/agent` intake, the agent surface and its reply field, and task card placement. `TerminalSurface.cs` owns the single cell mapping, `TerminalGridGeometry`, used for drawing, IME, hit testing, mouse and cards. `AgentTimelineView.cs` renders one task's conversation, `AgentTaskCard.cs` renders a card in history, and `AgentStyles.xaml` holds their theme-aware styles.
 - `src/AgentTerm.Terminal/GhosttyTerminal.Anchors.cs` owns history anchors: tracked rows that follow output, scrolling and reflow, and expire on trim or clear.
-- `src/AgentTerm.Terminal/TerminalSession.cs` serializes Ghostty state and owns one shell connection.
+- `src/AgentTerm.Terminal/TerminalSession.cs` serializes Ghostty state and owns one shell connection. A resize that arrives while the console host is reading the cursor position waits for that read to finish, up to 50 ms, on the session worker. Without the wait, the prompt and typed text can land in the wrong column.
 - `src/AgentTerm.Terminal/ConPtyConnection.cs` owns process creation, pipes, output draining, resize, and cleanup.
 - `src/AgentTerm.Terminal/GhosttyTerminal.*` owns the pinned native ABI and terminal, render, selection, search, and input handles.
 - `src/AgentTerm.Terminal/ShellProfile.cs` discovers installed shell profiles.

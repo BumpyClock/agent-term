@@ -25,6 +25,7 @@ if (args.Contains("--tui-fixture"))
     return;
 }
 
+if (args.Contains("--cursor-fixture")) { ResizeCursorChecks.RunFixture(); return; }
 if (args.Contains("--mouse-fixture"))
 {
     MouseSessionChecks.RunFixture();
@@ -149,6 +150,7 @@ await PromptModeChecks.ProbeAsync();
 await PromptModeChecks.RunAsync();
 await ResizeInputChecks.RunAsync();
 await ResizeAnchorChecks.RunAsync();
+await ResizeCursorChecks.RunAsync();
 var prompt = new Regex(@"(?m)^PS [^\r\n]*> ?$", RegexOptions.CultureInvariant);
 var id = Guid.NewGuid().ToString("N")[..8];
 

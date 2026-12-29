@@ -109,13 +109,15 @@ internal static class ShellIntegration
                                 $t = [Microsoft.PowerShell.PSConsoleReadLine]; $f = [Reflection.BindingFlags]'NonPublic,Instance'
                                 $s = $t.GetField('_singleton', [Reflection.BindingFlags]'NonPublic,Static').GetValue($null)
                                 $p = $t.GetField('_previousRender', $f).GetValue($s); $g = $p.GetType(); $ow = $g.GetField('bufferWidth').GetValue($p)
-                                if ($ow -ne $w) {
-                                    $r = 'skip'; $line = ''; $cur = 0
-                                    [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cur)
-                                    $fx = $t.GetField('_initialX', $f); $fy = $t.GetField('_initialY', $f); $ox = $fx.GetValue($s); $oy = $fy.GetValue($s)
+                                $line = ''; $cur = 0
+                                [Microsoft.PowerShell.PSConsoleReadLine]::GetBufferState([ref]$line, [ref]$cur)
+                                $fx = $t.GetField('_initialX', $f); $fy = $t.GetField('_initialY', $f); $ox = $fx.GetValue($s); $oy = $fy.GetValue($s)
+                                $left = [Console]::CursorLeft; $top = [Console]::CursorTop
+                                # PSReadLine reads its start cell before the width, so a resize between them leaves an old cell with the new width.
+                                if ($ow -ne $w -or ($line.Length -eq 0 -and ($ox -ne $left -or $oy -ne $top))) {
+                                    $r = 'skip'
                                     $m = $t.GetMethod('ConvertOffsetToPoint', $f); $a = @($cur) + @($null) * ($m.GetParameters().Count - 1)
                                     $px = $m.ReturnType.GetField('X'); $py = $m.ReturnType.GetField('Y')
-                                    $left = [Console]::CursorLeft; $top = [Console]::CursorTop
                                     if (-not $line.Substring(0, $cur).Contains("`n")) {
                                         $fx.SetValue($s, 0); $fy.SetValue($s, 0); $q = $m.Invoke($s, $a); $d = $py.GetValue($q) * $w + $px.GetValue($q)
                                         $fx.SetValue($s, (($left - $d) % $w + $w) % $w); $q = $m.Invoke($s, $a); $y = $top - $py.GetValue($q)

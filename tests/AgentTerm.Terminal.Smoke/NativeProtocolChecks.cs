@@ -22,6 +22,10 @@ internal static class NativeProtocolChecks
 
         using var terminal = new GhosttyTerminal(80, 6);
         var stream = new TerminalProtocolStream(terminal, "777;capture;");
+        stream.Write("\x1b[1;"u8);
+        Check(!terminal.AtSequenceBoundary(), "A partial cursor move must not release a pending resize.");
+        stream.Write("1H"u8);
+        Check(terminal.AtSequenceBoundary(), "Completing the move releases the resize.");
         var captureProtocol = new ShellPromptProtocol("capture");
         var capture = new CommandOutputCapture("a:fixture");
         stream.Sequence += captureProtocol.Accept;
