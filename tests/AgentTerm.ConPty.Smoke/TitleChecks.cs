@@ -13,8 +13,9 @@ internal static class TitleChecks
         await WaitAsync(session, () => session.Title == "Agent é title", "A running program's OSC 2 title should reach the session.");
         await WaitAsync(session, () => session.Title == "", "The next prompt should drop the program's title.");
 
-        session.Send("Write-Host -NoNewline ([char]27 + ']0;Prompt title' + [char]7)\r");
-        await Task.Delay(1500);
+        session.Send("Write-Host ('TITLE_' + 'NEXT'); Write-Host -NoNewline ([char]27 + ']0;Prompt title' + [char]7)\r");
+        await WaitAsync(session, () => session.ReadText().Contains("TITLE_NEXT") && session.PromptState == ShellPromptState.Ready, "The command that sets a title should finish.");
+        await Task.Delay(500);
         if (session.Title != "")
             throw new Exception($"A title set before the prompt marker should clear at that prompt, got <{session.Title}>.");
         Console.WriteLine("Title checks passed OSC 0/2 titles through ConPTY, UTF-8, and prompt clearing.");

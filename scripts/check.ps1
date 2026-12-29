@@ -1,33 +1,56 @@
+# -Desktop adds the checks that open windows and send real mouse and keyboard input. Do not touch the machine while they run.
+param([switch]$Desktop)
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
-& (Join-Path $PSScriptRoot 'build-native.ps1')
-& dotnet build (Join-Path $root 'src/AgentTerm.App/AgentTerm.App.csproj') -c Release -p:Platform=x64
-if ($LASTEXITCODE -ne 0) { throw "App build failed with exit code $LASTEXITCODE." }
-foreach ($mode in 'enabled', 'disabled', 'storage-failure') {
-    & dotnet run --project (Join-Path $root 'tests/AgentTerm.PerformanceCapture.Smoke/AgentTerm.PerformanceCapture.Smoke.csproj') -c Release -- $mode
-    if ($LASTEXITCODE -ne 0) { throw "Performance capture checks failed for $mode." }
+$failed = [Collections.Generic.List[string]]::new()
+$skipped = [Collections.Generic.List[string]]::new()
+
+function Invoke-Check([string]$Name, [scriptblock]$Command) {
+    Write-Host "==> $Name"
+    try {
+        $global:LASTEXITCODE = 0
+        & $Command | Out-Host
+        if ($LASTEXITCODE -ne 0) { throw "exit code $LASTEXITCODE" }
+    } catch {
+        Write-Host "FAILED ${Name}: $_"
+        $failed.Add("${Name}: $_")
+    }
 }
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.Icons.Smoke/AgentTerm.Icons.Smoke.csproj') -c Release
-if ($LASTEXITCODE -ne 0) { throw "Icon smoke tests failed with exit code $LASTEXITCODE." }
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.AgentUi.Smoke/AgentTerm.AgentUi.Smoke.csproj') -c Release
-if ($LASTEXITCODE -ne 0) { throw "Native agent UI checks failed with exit code $LASTEXITCODE." }
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.Terminal.Smoke/AgentTerm.Terminal.Smoke.csproj') -c Release
-if ($LASTEXITCODE -ne 0) { throw "Smoke tests failed with exit code $LASTEXITCODE." }
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.ConPty.Smoke/AgentTerm.ConPty.Smoke.csproj') -c Release
-if ($LASTEXITCODE -ne 0) { throw "ConPTY smoke tests failed with exit code $LASTEXITCODE." }
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.Renderer.Smoke/AgentTerm.Renderer.Smoke.csproj') -c Release -- (Join-Path $root 'artifacts/renderer-smoke.png')
-if ($LASTEXITCODE -ne 0) { throw "Renderer smoke tests failed with exit code $LASTEXITCODE." }
 
-$cacheChurn = Join-Path $root ('artifacts/glyph-cache-churn-' + [Guid]::NewGuid().ToString('N') + '.json')
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.Renderer.Perf/AgentTerm.Renderer.Perf.csproj') -c Release -- unused unused $cacheChurn --cache-churn-only
-if ($LASTEXITCODE -ne 0) { throw "Glyph cache checks failed with exit code $LASTEXITCODE." }
-$transitions = Join-Path $root ('artifacts/retained-transitions-' + [Guid]::NewGuid().ToString('N') + '.json')
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.Renderer.Perf/AgentTerm.Renderer.Perf.csproj') -c Release -- unused (Join-Path $root 'scripts/terminal-perf-workload.py') $transitions --verify-transitions --windowed
-if ($LASTEXITCODE -ne 0) { throw "Retained raster transition checks failed with exit code $LASTEXITCODE." }
-& (Join-Path $PSScriptRoot 'check-startup.ps1')
+function Invoke-Project([string]$Project, [string]$Name = $Project, [string[]]$Arguments = @()) {
+    Invoke-Check $Name { & dotnet run --project "tests/AgentTerm.$Project/AgentTerm.$Project.csproj" -c Release -- @Arguments }
+}
 
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.Agents.Smoke/AgentTerm.Agents.Smoke.csproj') -c Release
-if ($LASTEXITCODE -ne 0) { throw "Agent behavior checks failed with exit code $LASTEXITCODE." }
+Push-Location $root
+try {
+    & (Join-Path $PSScriptRoot 'build-native.ps1')
+    Invoke-Check 'App build' { & dotnet build 'src/AgentTerm.App/AgentTerm.App.csproj' -c Release -p:Platform=x64 }
 
-& dotnet run --project (Join-Path $root 'tests/AgentTerm.Copilot.Smoke/AgentTerm.Copilot.Smoke.csproj') -c Release -- --normalization-only
-if ($LASTEXITCODE -ne 0) { throw "Copilot normalization checks failed with exit code $LASTEXITCODE." }
+    foreach ($project in 'PerformanceCapture.Smoke', 'Terminal.Smoke', 'ConPty.Smoke', 'Renderer.Smoke', 'Agents.Smoke', 'Copilot.Smoke') {
+        Invoke-Project $project
+    }
+
+    if ($Desktop) {
+        Invoke-Project 'Icons.Smoke'
+        Invoke-Project 'AgentUi.Smoke'
+        Invoke-Project 'Renderer.Perf'
+        # The Microsoft Store placeholder for Python exists but exits with an error.
+        $python = try { & python -c 'import sys; print(sys.executable)' 2>$null } catch { $null }
+        if ($python -and $LASTEXITCODE -eq 0) {
+            $held = 'artifacts/held-update-' + [Guid]::NewGuid().ToString('N') + '.json'
+            Invoke-Project 'Renderer.Perf' 'Renderer.Perf held update' @($python, 'scripts/terminal-perf-workload.py', $held, '--pattern', 'held', '--windowed')
+        } else { $skipped.Add('Renderer.Perf held update: needs Python 3 on PATH.') }
+        Invoke-Check 'App startup' { & (Join-Path $PSScriptRoot 'check-startup.ps1') }
+    } else {
+        Invoke-Project 'Renderer.Perf' 'Glyph cache churn' @('--only', 'glyph-cache-churn')
+        $skipped.Add('Desktop checks (Icons.Smoke, AgentUi.Smoke, raster transitions, held update, App startup): add -Desktop to run them.')
+    }
+} finally { Pop-Location }
+
+Write-Host ''
+foreach ($entry in $skipped) { Write-Host "SKIPPED $entry" }
+if ($failed.Count -gt 0) {
+    foreach ($entry in $failed) { Write-Host "FAILED $entry" }
+    throw "$($failed.Count) of the check steps failed."
+}
+Write-Host 'Every check step that ran passed.'

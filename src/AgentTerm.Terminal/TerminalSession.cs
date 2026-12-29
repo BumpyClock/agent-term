@@ -559,7 +559,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
 
     private const int OutputParseSliceBytes = 2048;
 
-    private void ProcessOutput(ReadOnlyMemory<byte> bytes)
+    internal void ProcessOutput(ReadOnlyMemory<byte> bytes)
     {
         while (!bytes.IsEmpty)
         {

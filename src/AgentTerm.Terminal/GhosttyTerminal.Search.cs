@@ -40,7 +40,6 @@ public sealed partial class GhosttyTerminal
     private (long Content, long Offset, int Screen) _highlightDataKey = (-1, -1, -1);
     private (TerminalSearchSpan Span, ScreenSpan Match)[] _highlightData = [];
     private TerminalSearchHighlights? _highlights;
-    internal int HighlightFeeds { get; private set; }
     internal int HighlightExactChecks { get; private set; }
     private SearchResults? _completedSearch;
 
@@ -251,7 +250,6 @@ public sealed partial class GhosttyTerminal
         if (dataKey != _highlightDataKey)
         {
             ThrowIfFailed(SearchNative.ghostty_search_feed(_search), "Could not feed search highlights.");
-            HighlightFeeds++;
             var count = ReadMatches(SearchDataViewportMatches);
             ThrowIfFailed(Native.ghostty_terminal_grid_ref(_handle, new Native.Point { Tag = PointViewport }, out var topRef), "Could not locate the viewport.");
             Native.PointValue top = default;

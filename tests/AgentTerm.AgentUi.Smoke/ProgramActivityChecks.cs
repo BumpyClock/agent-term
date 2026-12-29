@@ -401,8 +401,7 @@ internal static class ProgramActivityChecks
         await animations[0].Visual.Compositor.RequestCommitAsync();
     }
 
-    private static bool UsesSystemCompositor(ProgramActivity activity) =>
-        typeof(ProgramActivity).GetProperty("UsesSystemCompositor", BindingFlags.Instance | BindingFlags.NonPublic)?.GetValue(activity) is true;
+    private static bool UsesSystemCompositor(ProgramActivity activity) => activity.UsesSystemCompositor;
 
     private static object DescribeReadiness(ProgramActivity activity)
     {

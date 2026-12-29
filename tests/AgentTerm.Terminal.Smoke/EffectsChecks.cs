@@ -98,9 +98,7 @@ internal static class EffectsChecks
         var snapshot = TerminalEffectOptions.Default with { ClipboardMaxBytes = 4096 };
         effects.Options = snapshot with { ClipboardMaxBytes = 16384 };
         // The boundary omitted the oversized payload under its original options snapshot.
-        var validate = typeof(TerminalEffects).GetMethod("HandleWrite", System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic)!;
-        var result = (ClipboardWriteDecision)validate.Invoke(effects,
-            [new ClipboardWriteInput(ClipboardLocation.Standard, [], "test", 8192), snapshot])!;
+        var result = effects.HandleWrite(new ClipboardWriteInput(ClipboardLocation.Standard, [], "test", 8192), snapshot);
         Require(result.Outcome == ClipboardOutcome.Denied && clipboard.Clears == 0 && clipboard.Text == "keep",
             "Raising the limit after payload rejection must not convert the request into a clipboard clear.");
     }
@@ -175,8 +173,8 @@ internal static class EffectsChecks
 
             terminal.Effects.Notify("a\u0001b‮c", "line\u0000two");
             var sanitized = (NotificationEffect)terminal.Effects.TakePending().Single();
-            Require(sanitized.Title.All(character => !char.IsControl(character) && character != '‮') &&
-                sanitized.Body.All(character => !char.IsControl(character)), "Notification text should not carry control or bidi override characters.");
+            Require(sanitized is { Title: "a b c", Body: "line two" },
+                $"Control and bidi override characters in a notification should become spaces, got <{sanitized.Title}> and <{sanitized.Body}>.");
 
             terminal.Effects.Options = new TerminalEffectOptions { Notifications = NotificationStyle.Off };
             Feed(terminal, $"{Esc}]9;ignored{Bel}");
@@ -282,11 +280,11 @@ internal static class EffectsChecks
             Feed(terminal, Osc52Write("pending <ESC>" + Esc + "[31m"));
             Require(clipboard.Text is null, "Ask should not copy before approval.");
             var request = terminal.Effects.TakePending().Single() as ClipboardEffect;
-            Require(request is { Kind: ClipboardNoticeKind.WriteRequested, RequestId: > 0 } && request.Preview.All(c => !char.IsControl(c)),
-                "Ask should queue a request with a sanitized preview.");
+            Require(request is { Kind: ClipboardNoticeKind.WriteRequested, RequestId: > 0, Preview: "pending <ESC> [31m" },
+                $"Ask should queue a request that previews the text with control characters as spaces, got {request}.");
             Require(terminal.Effects.PendingWriteCount == 1, "The text should wait for a decision.");
-            Require(terminal.Effects.ResolveWrite(request!.RequestId, allow: true) == ClipboardOutcome.Success && clipboard.Text!.StartsWith("pending", StringComparison.Ordinal),
-                "Approving should copy the held text.");
+            Require(terminal.Effects.ResolveWrite(request!.RequestId, allow: true) == ClipboardOutcome.Success && clipboard.Text == "pending <ESC>" + Esc + "[31m",
+                "Approving should copy the held text unchanged.");
             Require(terminal.Effects.ResolveWrite(request.RequestId, allow: true) == ClipboardOutcome.Unsupported && clipboard.Writes == 1,
                 "An approval is single use.");
 
@@ -497,7 +495,8 @@ internal static class EffectsChecks
             Require(terminal.Effects.TakePending() is [ResizeRequestEffect { Rows: 0, Columns: 90 }], "Zero should keep that dimension.");
             Feed(terminal, $"{Esc}[8;10;50t{Esc}[8;12;60t");
             Require(terminal.Effects.TakePending() is [ResizeRequestEffect { Rows: 12, Columns: 60 }], "Only the latest resize request should remain.");
-            Require(terminal.ReadText() == "", "Requesting a resize must not resize the terminal grid itself.");
+            Feed(terminal, new string('x', 41));
+            Require(terminal.ReadText() == new string('x', 40) + "\nx", "Requesting a resize must not change the 40-column terminal grid itself.");
         }
     }
 

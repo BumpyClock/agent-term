@@ -70,7 +70,23 @@ internal static class FidelityRasterChecks
         var cursorFrame = new TerminalFrame(2, 1, [wide, tail], new TerminalCursor(1, 0, true, false, TerminalCursorShape.Hollow, red) { WideTail = true }, white, black);
         using (var drawing = image.CreateDrawingSession()) TerminalSurface.DrawFrame(drawing, cursorFrame, 30, 20, true, true);
         var pixels = image.GetPixelColors();
-        if (!pixels.Any(c => c.R > 200 && c.G < 50)) throw new Exception("Missing hollow wide cursor.");
-        if (pixels[10 * 60 + 50].R > 200 && pixels[10 * 60 + 50].G < 50) throw new Exception("Hollow cursor filled its center.");
+        bool Outlined(int x, int y) => pixels[y * 60 + x] is { R: > 200, G: < 50 };
+        if (!Enumerable.Range(0, 60).All(x => Outlined(x, 0) && Outlined(x, 19)) || !Enumerable.Range(0, 20).All(y => Outlined(0, y) && Outlined(59, y)))
+            throw new Exception("A hollow cursor on a wide glyph must outline both of its cells.");
+        if (Enumerable.Range(2, 56).Any(x => Enumerable.Range(2, 16).Any(y => Outlined(x, y))))
+            throw new Exception("A hollow cursor must leave the inside of its cells clear.");
+        DimText(device);
+    }
+
+    private static void DimText(CanvasDevice device)
+    {
+        using var terminal = new GhosttyTerminal(4, 1);
+        terminal.Write("\x1b[?25l\x1b[38;2;230;230;230;48;2;0;0;0mM\x1b[2mM"u8);
+        using var image = new CanvasRenderTarget(device, 40, 20, 96);
+        using (var drawing = image.CreateDrawingSession()) TerminalSurface.DrawFrame(drawing, terminal.ReadFrame(), 10, 20, true, true);
+        var normal = image.GetPixelColors(0, 0, 10, 20).Sum(c => c.R);
+        var dim = image.GetPixelColors(10, 0, 10, 20).Sum(c => c.R);
+        if (dim == 0) throw new Exception("Dim text must stay visible.");
+        if (dim > normal * 0.8) throw new Exception($"Dim text must be darker than normal text, got ink {dim} beside {normal}.");
     }
 }

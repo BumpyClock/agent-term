@@ -12,18 +12,30 @@ internal static class GitHubChecks
         public override DateTimeOffset GetUtcNow() => Now;
     }
 
-    public static void Run()
+    public static void ParseResponses()
     {
         PullRequestStatesRemainIndependent();
         RejectMismatchedPullUrl();
         PullRequestAvatarsAreOptional();
         AccountAvatarIsValidatedAndCached();
         AvatarUrlsRequireGitHubHttpsHost();
-        CachePreservesAvatarsAndReadsOlderSnapshots();
-        PullQueriesRequestAvatars();
+        PullListsHoldTheirOwnPullsWithAvatars();
         MissingChecksAreNotPassing();
         CalendarValidatesTotalsAndDates();
         QuotaUsesRemainingPercentage();
+        UnlimitedQuotaHasNoPercentage();
+        ResponsesForAnotherOrMissingViewerAreRejected();
+        ListsOverThirtyEntriesAreRejected();
+        MalformedPullPartsAreRejected();
+        CalendarHoldsAtMostFiftyFourWeeks();
+        CalendarAcceptsTomorrowInUtcButNotLater();
+        UrlPredicatesRejectMalformedPercentEscapes();
+        HostileEventRepositoryNeverReachesQueries();
+        IssueEventLinksMustBeGitHubUrls();
+    }
+
+    public static void Refresh()
+    {
         SectionFailureRetainsOriginalSuccessTime();
         ChangedAccountNeverRetainsPrivateData();
         FinalIdentityChangeRejectsSnapshot();
@@ -33,26 +45,33 @@ internal static class GitHubChecks
         ExpireSectionsRemovesOldBoundaryAndFutureData();
         RefreshDoesNotPublishExpiredSections();
         MalformedSectionDoesNotHideOtherSections();
-        UnlimitedQuotaHasNoPercentage();
-        CacheRoundTripPreservesAllSections();
-        CacheRejectsCorruptionAndUnsafeUrls();
-        CacheExpiresSectionsAndRejectsFutureTimestamps();
-        CachePersistsAndReplacesOnDisk();
         AutomaticRefreshReusesFreshDataAndManualBypassesCache();
         AutomaticRefreshRetriesFailedSections();
         CachedAccountChangeForcesFreshSections();
         IndependentSectionsRunConcurrently();
         PartialUpdatesArriveBeforeSlowSectionCompletes();
 
-        CalendarAcceptsTomorrowInUtcButNotLater();
-        LoginRuleMatchesBetweenApiAndCache();
         HydrationErrorsLeaveOnlyMissingPullsUnhydrated();
         HydrationErrorsStillCheckTheAccount();
-        CacheRejectsDuplicateKeys();
         CliSearchesOnlyAbsolutePathEntries();
-        CachePathIsUnderLocalAppData();
-
         AuthProbeTreatsOnlyMissingOrRejectedAccountsAsSignedOut();
+    }
+
+    public static void Cache()
+    {
+        CachePreservesAvatarsAndReadsOlderSnapshots();
+        CacheRoundTripPreservesAllSections();
+        CacheRejectsCorruptionAndUnsafeUrls();
+        CacheExpiresSectionsAndRejectsFutureTimestamps();
+        CachePersistsAndReplacesOnDisk();
+        LoginRuleMatchesBetweenApiAndCache();
+        CacheRejectsDuplicateKeys();
+        CachePathIsUnderLocalAppData();
+        CacheDeleteRemovesFileAndIgnoresMissing();
+    }
+
+    public static void Presentation()
+    {
         RelativeTimesUseLocalDatesAfterAWeek();
         DayReadoutCountsContributions();
         HeatmapGeometryLandsOnWholePixelsAndFits();
@@ -63,10 +82,6 @@ internal static class GitHubChecks
         CheckSummaryPrefersFailureThenPending();
         LabelsAndQuotasMatchTheSource();
         SameItemsComparesListsByContent();
-        UrlPredicatesRejectMalformedPercentEscapes();
-        HostileEventRepositoryNeverReachesQueries();
-        IssueEventLinksMustBeGitHubUrls();
-        CacheDeleteRemovesFileAndIgnoresMissing();
     }
 
     private static void UrlPredicatesRejectMalformedPercentEscapes()
@@ -464,21 +479,21 @@ internal static class GitHubChecks
         ExpectInvalid(() => GitHubCache.Deserialize(encoded.ToJsonString(), clock), "Cached pull avatars must be GitHub avatar URLs.");
     }
 
-    private static void PullQueriesRequestAvatars()
+    private static void PullListsHoldTheirOwnPullsWithAvatars()
     {
-        var pullQueries = 0;
         var result = Refresh(Fake((endpoint, query) =>
         {
             var response = Api(endpoint, query);
-            if (query?.Contains("... on PullRequest") == true)
-            {
-                if (query.Contains("avatarUrl(size:96)")) Interlocked.Increment(ref pullQueries);
-                response["data"]!["search"]!["nodes"]!.AsArray().Add(Pull());
-            }
+            var pull = query?.Contains("review-requested:example") == true ? Pull(2) : query?.Contains("author:example") == true ? Pull(1) : null;
+            if (pull is null) return response;
+            if (!query!.Contains("avatarUrl")) pull["author"]!.AsObject().Remove("avatarUrl");
+            response["data"]!["search"]!["nodes"]!.AsArray().Add(pull);
             return response;
         }), GitHubSnapshot.Empty, new ManualClock(Start));
-        Check(pullQueries == 2 && result.Pulls.Value![0].AvatarUrl != "" && result.Reviews.Value![0].AvatarUrl != "",
-            "Both pull queries must request and return author avatars.");
+        Check(result.Pulls.Value is [{ Number: 1 }], "My PRs must list the pulls the account wrote.");
+        Check(result.Reviews.Value is [{ Number: 2 }], "Reviews must list the pulls that wait for the account's review.");
+        Check(result.Pulls.Value![0].AvatarUrl != "" && result.Reviews.Value![0].AvatarUrl != "",
+            "Both pull lists must request and return author avatars.");
     }
 
     private static void MissingChecksAreNotPassing()
@@ -645,28 +660,30 @@ internal static class GitHubChecks
     private static void CacheRoundTripPreservesAllSections()
     {
         var clock = new ManualClock(Start);
-        var snapshot = Refresh(Fake(Api), GitHubSnapshot.Empty, clock);
-        var pull = GitHubData.ParsePullRequest(Element(Pull())) with
+        GitHubSection<IReadOnlyList<GitHubItem>> Items(uint number) => new([GitHubData.ParsePullRequest(Element(Pull(number))) with
         {
             Labels = ["bug", "windows"],
             LabelCount = 2,
             Description = "Description",
             ActivityKind = "PullRequestEvent",
             Events = 3
-        };
-        var pulls = snapshot.Pulls with { Value = [.. snapshot.Pulls.Value!, pull] };
-        snapshot = snapshot with
+        }], Start.AddMinutes(-number), GitHubFailure.None);
+        var snapshot = Refresh(Fake(Api), GitHubSnapshot.Empty, clock) with
         {
-            Pulls = pulls,
-            Activity = pulls,
-            Reviews = pulls,
-            Repos = pulls,
-            Usage = snapshot.Usage with { Failure = GitHubFailure.Timeout }
+            Activity = Items(1),
+            Pulls = Items(2),
+            Reviews = Items(3),
+            Repos = Items(4),
+            Usage = new(new GitHubUsage("individual",
+            [
+                new GitHubQuota { Kind = "premium_interactions", Credits = true, Used = 49.6, Reset = "2026-04-01T00:00:00Z" },
+                new GitHubQuota { Kind = "chat", Unlimited = true },
+                new GitHubQuota { Kind = "completions", Included = false }
+            ]), Start, GitHubFailure.Timeout)
         };
-        var encoded = GitHubCache.Serialize(snapshot);
-        var cached = GitHubCache.Deserialize(encoded, clock);
-        Check(encoded == GitHubCache.Serialize(cached) && cached.Usage.Failure == GitHubFailure.Request &&
-            cached.Pulls.Value![0].Labels[0] == "bug", "The cache must round trip every section.");
+        var cached = GitHubCache.Deserialize(GitHubCache.Serialize(snapshot), clock);
+        Check(cached.Pulls.Value is [{ Review: "APPROVED", State: "MERGED" }], "The cache must keep a pull's review decision and state.");
+        ExpectSame(snapshot with { Usage = snapshot.Usage with { Failure = GitHubFailure.Request } }, cached, "The cache must round trip every section.");
     }
 
     private static void CacheRejectsCorruptionAndUnsafeUrls()
@@ -706,7 +723,7 @@ internal static class GitHubChecks
             Check(GitHubCache.Read(path, clock).Login == "", "A missing cache must read as an empty snapshot.");
             var snapshot = Refresh(Fake(Api), GitHubSnapshot.Empty, clock);
             GitHubCache.Write(path, snapshot);
-            Check(GitHubCache.Serialize(snapshot) == GitHubCache.Serialize(GitHubCache.Read(path, clock)), "The cache must persist on disk.");
+            ExpectSame(snapshot, GitHubCache.Read(path, clock), "The cache must persist on disk.");
             GitHubCache.Write(path, AddPull(snapshot));
             Check(GitHubCache.Read(path, clock).Pulls.Value!.Count == 1, "Writing must replace the cached file.");
             Check(Directory.GetFiles(Path.GetDirectoryName(path)!).Length == 1, "Writing must not leave staging files behind.");
@@ -768,6 +785,85 @@ internal static class GitHubChecks
             return Api(endpoint, query);
         }), previous, clock, GitHubRefreshReason.Automatic);
         Check(sectionCalls == 6, "A cached snapshot for another account must not satisfy an automatic refresh.");
+    }
+
+    private static void ResponsesForAnotherOrMissingViewerAreRejected()
+    {
+        GitHubSnapshot WithViewer(string query, JsonNode? viewer) => Refresh(Fake((endpoint, text) =>
+        {
+            var response = Api(endpoint, text);
+            if (text?.Contains(query) != true) return response;
+            if (viewer is null) response["data"]!["viewer"]!.AsObject().Remove("login");
+            else response["data"]!["viewer"]!["login"] = viewer;
+            return response;
+        }), GitHubSnapshot.Empty, new ManualClock(Start));
+        foreach (var query in new[] { "author:example", "review-requested:example", "contributionsCollection" })
+            ExpectFailure(GitHubFailure.AccountChanged, () => WithViewer(query, "someone-else"),
+                $"A response for another viewer must reject the refresh: {query}");
+        Check(WithViewer("author:example", null).Pulls is { Value: null, Failure: GitHubFailure.InvalidResponse } &&
+            WithViewer("review-requested:example", null).Reviews is { Value: null, Failure: GitHubFailure.InvalidResponse } &&
+            WithViewer("contributionsCollection", null).Calendar is { Value: null, Failure: GitHubFailure.InvalidResponse },
+            "A response that does not name its viewer must be rejected.");
+    }
+
+    private static void ListsOverThirtyEntriesAreRejected()
+    {
+        static JsonArray Repeat(int count, Func<JsonNode> entry) => new(Enumerable.Range(0, count).Select(_ => (JsonNode?)entry()).ToArray());
+        GitHubSnapshot WithEntries(int count) => Refresh(Fake((endpoint, query) =>
+        {
+            if (endpoint.StartsWith("user/repos", StringComparison.Ordinal))
+                return Repeat(count, () => Node("""{"full_name":"example/repo","html_url":"https://github.com/example/repo"}"""));
+            if (endpoint.StartsWith("users/example/events", StringComparison.Ordinal))
+                return Repeat(count, () => Node("""{"type":"WatchEvent","repo":{"name":"example/repo"},"created_at":"2026-02-01T00:00:00Z","payload":{}}"""));
+            var response = Api(endpoint, query);
+            if (query?.Contains("search(") == true) response["data"]!["search"]!["nodes"] = Repeat(count, () => Pull());
+            return response;
+        }), GitHubSnapshot.Empty, new ManualClock(Start));
+        var full = WithEntries(30);
+        var over = WithEntries(31);
+        foreach (var (name, read) in new (string, Func<GitHubSnapshot, GitHubSection<IReadOnlyList<GitHubItem>>>)[]
+        {
+            ("Activity", snapshot => snapshot.Activity), ("My PRs", snapshot => snapshot.Pulls),
+            ("Reviews", snapshot => snapshot.Reviews), ("Repos", snapshot => snapshot.Repos)
+        })
+        {
+            Check(read(full) is { Value.Count: 30, Failure: GitHubFailure.None }, $"{name} must accept 30 entries.");
+            Check(read(over) is { Value: null, Failure: GitHubFailure.InvalidResponse }, $"{name} must reject more than the 30 entries it asked for.");
+        }
+    }
+
+    private static void MalformedPullPartsAreRejected()
+    {
+        var labels = Pull();
+        labels["labels"]!["nodes"] = null;
+        ExpectInvalid(() => GitHubData.ParsePullRequest(Element(labels)), "A pull without a label list must be rejected as malformed.");
+        var check = Pull();
+        check["commits"]!["nodes"]![0]!["commit"]!["statusCheckRollup"]!["contexts"]!["nodes"]![2]!["__typename"] = "Unknown";
+        ExpectInvalid(() => GitHubData.ParsePullRequest(Element(check)), "A check of an unknown type must be rejected.");
+    }
+
+    private static void CalendarHoldsAtMostFiftyFourWeeks()
+    {
+        static JsonElement Weeks(int count)
+        {
+            var first = new DateOnly(2026, 3, 1).AddDays(-7 * count);
+            return Element(new JsonObject
+            {
+                ["totalContributions"] = 0,
+                ["weeks"] = new JsonArray(Enumerable.Range(0, count).Select(week => (JsonNode?)new JsonObject
+                {
+                    ["contributionDays"] = new JsonArray(Enumerable.Range(0, 7).Select(day => (JsonNode?)new JsonObject
+                    {
+                        ["date"] = first.AddDays(7 * week + day).ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture),
+                        ["weekday"] = day,
+                        ["contributionCount"] = 0,
+                        ["contributionLevel"] = "NONE"
+                    }).ToArray())
+                }).ToArray())
+            });
+        }
+        Check(GitHubData.ParseCalendar(Weeks(54), Start).Days.Count == 54 * 7, "A year that touches 54 weeks must be accepted.");
+        ExpectInvalid(() => GitHubData.ParseCalendar(Weeks(55), Start), "A calendar longer than a year must be rejected.");
     }
 
     private static void IndependentSectionsRunConcurrently()
@@ -960,7 +1056,7 @@ internal static class GitHubChecks
     private static void CachePathIsUnderLocalAppData()
     {
         var expected = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "AgentTerm", "github-dashboard.json");
-        Check(GitHubCache.DefaultPath() == expected, "The cache must live beside AgentTerm settings in local app data.");
+        Check(GitHubCache.DefaultPath() == expected, "The cache must live where the README says it does.");
     }
 
     private static JsonNode Node(string json) => JsonNode.Parse(json)!;
@@ -982,6 +1078,14 @@ internal static class GitHubChecks
             }}}]}
         }
         """);
+
+    private static JsonNode Pull(uint number)
+    {
+        var pull = Pull();
+        pull["number"] = number;
+        pull["url"] = $"https://github.com/example/repo/pull/{number}";
+        return pull;
+    }
 
     private static JsonNode User() =>
         Node("""{"id":1,"login":"example","name":"Example","avatar_url":"https://avatars.githubusercontent.com/u/1?v=4"}""");
@@ -1024,6 +1128,13 @@ internal static class GitHubChecks
     {
         Pulls = snapshot.Pulls with { Value = [.. snapshot.Pulls.Value!, GitHubData.ParsePullRequest(Element(Pull()))] }
     };
+
+    /// <summary>Compares every public value, including lists, which record equality compares by reference.</summary>
+    private static void ExpectSame(GitHubSnapshot expected, GitHubSnapshot actual, string message)
+    {
+        var (before, after) = (JsonSerializer.Serialize(expected), JsonSerializer.Serialize(actual));
+        Check(before == after, $"{message} Expected {before}, got {after}.");
+    }
 
     private static void Check(bool condition, string message)
     {

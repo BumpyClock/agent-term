@@ -11,27 +11,24 @@ internal static class DirectoryChecks
             var nested = Directory.CreateDirectory(Path.Combine(directory, "nested")).FullName;
             var profiles = ShellProfile.DiscoverBuiltIn();
             var cmd = profiles.Single(profile => profile.Id == "cmd") with { StartingDirectory = root.FullName };
-            foreach (var profile in new[] { TestShell.Profile, profiles.First(profile => profile.Id is "pwsh" or "powershell"), cmd })
+            foreach (var profile in new[] { TestShell.Profile, cmd })
             {
                 await using var session = new TerminalSession(120, 20, profile);
                 session.Start();
                 await WaitAsync(session, value => value is not null);
                 session.Send(profile.Id == "cmd" ? $"cd /d \"{directory}\"\r" : $"Set-Location -LiteralPath '{directory.Replace("'", "''")}'\r");
                 await WaitForPathAsync(session, directory);
-                if (profile == TestShell.Profile || profile == cmd)
-                {
-                    await using var split = new TerminalSession(120, 20, profile);
-                    split.Start(session.ReadWorkingDirectory());
-                    if (split.ReadWorkingDirectory()?.Path != session.ReadWorkingDirectory()?.Path)
-                        throw new Exception("A split must know its directory before its first prompt, so that splitting it again inherits it.");
-                    split.Send("cd nested\r");
-                    await WaitForPathAsync(split, nested);
-                    await using var next = new TerminalSession(120, 20, profile);
-                    next.Start(split.ReadWorkingDirectory());
-                    next.Send("cd ..\r");
-                    await WaitForPathAsync(next, directory);
-                    await WaitForPathAsync(session, directory);
-                }
+                await using var split = new TerminalSession(120, 20, profile);
+                split.Start(session.ReadWorkingDirectory());
+                if (split.ReadWorkingDirectory()?.Path != session.ReadWorkingDirectory()?.Path)
+                    throw new Exception("A split must know its directory before its first prompt, so that splitting it again inherits it.");
+                split.Send("cd nested\r");
+                await WaitForPathAsync(split, nested);
+                await using var next = new TerminalSession(120, 20, profile);
+                next.Start(split.ReadWorkingDirectory());
+                next.Send("cd ..\r");
+                await WaitForPathAsync(next, directory);
+                await WaitForPathAsync(session, directory);
                 if (profile.Id != "cmd")
                 {
                     session.Send("Set-Location HKCU:\\\r");

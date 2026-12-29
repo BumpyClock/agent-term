@@ -132,7 +132,7 @@ The avatar button sits at the right end of the title bar, beside the caption but
 
 Use Windows 10 version 2004 or newer, the .NET 11 SDK, and PowerShell. On x64, .NET 11 requires an x86-64-v2 CPU (SSE4.2 and POPCNT). The first build needs internet access to restore the Windows SDK and XAML tools through NuGet and download the native dependencies.
 
-On Windows x64, run the full checks and start the app in x64 PowerShell.
+On Windows x64, run the checks and start the app in x64 PowerShell.
 
 ```powershell
 ./scripts/check.ps1
@@ -154,9 +154,18 @@ dotnet publish src/AgentTerm.App -c Release -p:Platform=ARM64 -o artifacts/publi
 ./artifacts/publish-arm64/AgentTerm.App.exe
 ```
 
-The check script downloads checksum-pinned Ghostty and Zig archives, builds the native DLL and app, and runs shell-icon extraction and WinUI decoding checks, native VT/input/history/search tests, GitHub dashboard parsing, cache, refresh, and presentation checks, real shell integration tests, and Win2D pixel checks. The GitHub checks run inside `AgentTerm.Terminal.Smoke` with fake transports and no network. Images are saved to `artifacts/renderer-smoke.png` and `artifacts/selection-smoke.png`. Generated files stay in ignored `.deps`, `artifacts`, `bin`, and `obj` folders. First native builds take several minutes.
+The check script downloads checksum-pinned Ghostty and Zig archives, builds the native DLL and app, and runs native VT/input/history/search tests, GitHub dashboard parsing, cache, refresh, and presentation checks, real shell integration tests, Win2D pixel checks, and agent and Copilot behavior checks. It runs every project even after one fails and lists the failed ones at the end. The GitHub checks run inside `AgentTerm.Terminal.Smoke` with fake transports and no network. Images are saved to `artifacts/renderer-smoke.png` and `artifacts/selection-smoke.png`. Generated files stay in ignored `.deps`, `artifacts`, `bin`, and `obj` folders. First native builds take several minutes.
 
-For offscreen decoration pixels only, run `dotnet run --project tests/AgentTerm.Renderer.Smoke -c Release -- --decorations-only`. Add an output directory after the flag to save rasters. The check covers double-underline stroke and gap thickness, opaque coverage, and continuity across cells at 96, 120, 144, and 192 DPI with fractional cell dimensions, grid offsets, Consolas, and Cascadia Mono.
+Run `./scripts/check.ps1 -Desktop` to add the checks that open windows and send real mouse and keyboard input: shell-icon extraction and WinUI decoding, native agent UI, renderer transitions, and app startup. Use an unlocked desktop and do not touch the machine while they run. Without `-Desktop` the script names them as skipped. Run one startup check with `./scripts/check-startup.ps1 -Only top`, and list them with `-List`.
+
+The smoke projects run their available offline checks by default and report failures by name. A timeout stops that project so a stuck check cannot interfere with the next one. After `--`, `--list` prints the check names and `--only <text>` runs an exact match or, if none exists, all matching names. Opt-in checks require an exact name.
+
+```powershell
+dotnet run --project tests/AgentTerm.Terminal.Smoke -c Release -- --list
+dotnet run --project tests/AgentTerm.Terminal.Smoke -c Release -- --only scrollback
+```
+
+For offscreen decoration pixels only, run `dotnet run --project tests/AgentTerm.Renderer.Smoke -c Release -- --only decorations`. Add `--output <directory>` to save rasters. The check covers double-underline stroke and gap thickness, opaque coverage, and continuity across cells at 96, 120, 144, and 192 DPI with fractional cell dimensions, grid offsets, Consolas, and Cascadia Mono.
 
 The app is unpackaged and self-contained. Windows App SDK 2.6.5 is pinned. Packaging, signing, and additional architectures are future work.
 
@@ -193,9 +202,9 @@ Pull requests run the shared pre-commit checks and GitHub Actions workflow lint 
 `scripts/check.ps1` validates Windows x64. `bash scripts/check-linux.sh` validates the portable wrapper on Linux x64 with .NET 11, Python 3, curl, tar, and xz. Release builds use Boat for portable native checks and `windows-latest` for Windows builds and integration. Hosted CI requires the Boat GitHub App. Local Boat runs are separate validation.
 
 To check the taskbar dashboard, run `AgentTerm.Terminal.Smoke` with
-`--taskbar-only` for detector and row selection checks. On Windows, build
-the app with `-p:StartupSmoke=true` and run that executable with
-`artifacts/taskbar-preview/check.txt Top --taskbar-preview`. This exercises
+`--only progress-detector` and `--only preview-row` for detector and row
+selection checks. On Windows, run
+`./scripts/check-startup.ps1 -Only taskbar-preview`. This exercises
 the native bitmap request, hidden tabs, progress detection, detail visibility
 and result expiry. Hover the icon, then the thumbnail, to check the dashboard
 and the selected window's full-size Peek separately.
@@ -262,7 +271,7 @@ Agent commands run in the invoking pane's existing integrated PowerShell through
 
 `AgentTerm.Agents` owns the WinUI-free contract, routing and shared lifecycle. `AgentTerm.Copilot` alone owns SDK payloads and runtime translation. Codex and Pi are future adapters, not implementations in this release.
 
-Run deterministic behavior checks with `dotnet run --project tests/AgentTerm.Agents.Smoke -c Release`. Windows `scripts/check.ps1` includes these and real PowerShell checks. An optional authenticated smoke turn sets a unique shell-only variable/alias/cwd, verifies the actual custom tool callback and unchanged PID, then interrupts an owned command and checks shell recovery. It approves only two exact benign fixture commands and denies all others. Run `dotnet run --project tests/AgentTerm.Copilot.Smoke -c Release`. This is not part of offline CI.
+Run deterministic behavior checks with `dotnet run --project tests/AgentTerm.Agents.Smoke -c Release`. Windows `scripts/check.ps1` includes these and real PowerShell checks. An optional authenticated smoke turn sets a unique shell-only variable/alias/cwd, verifies the actual custom tool callback and unchanged PID, then interrupts an owned command and checks shell recovery. It approves only two exact benign fixture commands and denies all others. Run `dotnet run --project tests/AgentTerm.Copilot.Smoke -c Release -- --only live-login`. Without `--only live-login` the project runs offline checks and prints this one as skipped. It is not part of offline CI.
 
 Agent activity uses compact inline rows. Consecutive calls share a collapsed summary such as **Ran 2 commands**. An in-flight row names the latest operation: **Running** after reported execution, **Pending** before it, and **Awaiting approval for** while that call's approval waits. Click or keyboard-toggle the row to inspect commands. Expand **Output** separately to select and copy bounded output. Expansion survives streaming and pane switches. Failures and pending approvals remain visible outside collapsed groups. Counts come from typed tool categories, not guesses about shell syntax. The current adapter counts terminal commands only.
 
@@ -385,7 +394,8 @@ displayed pixels so they include compositor-owned motion.
 The sampler rejects intersecting visible foreign window bounds above the smoke
 window before and after each capture, including disabled and nonactivating
 overlays. Same-process popups owned by the smoke window remain valid occlusion
-fixtures. Run the overlay regression alone with `-- --capture-overlays`.
+fixtures. Run the overlay regression alone with
+`-- --only capture-overlays`.
 Bounds checks are conservative for shaped or transparent windows. They cannot
 exclude overlays that appear and disappear entirely between scans, or effects
 outside reported window bounds. Capture is not atomic with desktop composition.

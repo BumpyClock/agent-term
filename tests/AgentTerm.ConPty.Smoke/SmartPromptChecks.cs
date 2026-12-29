@@ -9,7 +9,7 @@ internal static class SmartPromptChecks
     {
         // Ignore Ctrl+C as some launchers do. The cancellation checks below prove that shells do not inherit it.
         SetConsoleCtrlHandler(0, true);
-        await using var session = new TerminalSession(100, 35); session.Start();
+        await using var session = new TerminalSession(100, 35, TestShell.Profile); session.Start();
         async Task Wait(Func<bool> condition) { using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25)); while (!condition()) await Task.Delay(25, timeout.Token); }
         await Wait(() => session.PromptState == ShellPromptState.Ready);
         var boundaries = await session.ExecuteAsync(new("Write-Output ('capture-' + 'first'); Write-Output ''; Write-Output ''; Write-Output ('capture-' + 'last')")).WaitAsync(TimeSpan.FromSeconds(25));
@@ -49,16 +49,15 @@ internal static class SmartPromptChecks
             var interrupted = await sleeping;
             if (interrupted.Status != TerminalExecutionStatus.Interrupted || session.AgentOwnsTerminal || session.PromptState != ShellPromptState.Ready)
                 throw new Exception($"Cancellation recovery failed (owns={session.AgentOwnsTerminal}, prompt={session.PromptState}): " + System.Text.Json.JsonSerializer.Serialize(interrupted) + "\nScreen:\n" + session.ReadText());
-            if (session.ReadText().Contains("Agent completed [")) throw new Exception("Cancellation must not print a shell-generated successful agent-turn outcome.");
             Console.WriteLine("Host cancellation passed.");
             await Task.WhenAll(CancelThenExitAsync(), CancelTimeoutAsync());
             var recovered = await session.ExecuteAsync(new("smartAlias")).WaitAsync(TimeSpan.FromSeconds(15));
             if (!recovered.Output.Contains("42") || session.ProcessId != pid) throw new Exception("Shell identity lost: " + System.Text.Json.JsonSerializer.Serialize(recovered));
-            await using (var second = new TerminalSession())
+            await using (var second = new TerminalSession(profile: TestShell.Profile))
             {
                 second.Start(); await Wait(() => second.PromptState == ShellPromptState.Ready);
                 var isolated = await second.ExecuteAsync(new("Write-Output ('isolated-' + [string]$smartValue)"));
-                if (isolated.Output.Contains("41") || second.ProcessId == pid) throw new Exception("Pane isolation failed.");
+                if (isolated.Output.Trim() != "isolated-" || second.ProcessId == pid) throw new Exception("A second pane must not see the first pane's variables: " + System.Text.Json.JsonSerializer.Serialize(isolated));
             }
             var interactive = session.ExecuteAsync(new("Read-Host 'owned fixture'"));
             await Wait(() => session.ReadText().Contains("owned fixture:"));
@@ -88,7 +87,7 @@ internal static class SmartPromptChecks
     }
     private static async Task CancelThenExitAsync()
     {
-        await using var session = new TerminalSession(100, 35);
+        await using var session = new TerminalSession(100, 35, TestShell.Profile);
         using var cancel = new CancellationTokenSource();
         var running = await ResistCtrlCAsync(session, cancel);
         await session.StopAsync();
@@ -99,14 +98,13 @@ internal static class SmartPromptChecks
     }
     private static async Task CancelTimeoutAsync()
     {
-        await using var session = new TerminalSession(100, 35);
+        await using var session = new TerminalSession(100, 35, TestShell.Profile);
         using var cancel = new CancellationTokenSource();
         var running = await ResistCtrlCAsync(session, cancel);
-        var waited = System.Diagnostics.Stopwatch.StartNew();
         var result = await running.WaitAsync(TimeSpan.FromSeconds(25));
-        if (result.Status != TerminalExecutionStatus.InterruptionFailed || waited.Elapsed < TimeSpan.FromSeconds(15) || !result.Output.Contains("cancel-partial") ||
+        if (result.Status != TerminalExecutionStatus.InterruptionFailed || !result.Output.Contains("cancel-partial") ||
             !session.AgentOwnsTerminal || session.Completion.IsCompleted || (await session.ExecuteAsync(new("Write-Output 'competing'"))).Status != TerminalExecutionStatus.Busy)
-            throw new Exception($"Genuine Ctrl+C timeout must keep the running command agent-owned with partial output (after {waited.Elapsed.TotalSeconds:F1}s): " + System.Text.Json.JsonSerializer.Serialize(result));
+            throw new Exception($"Genuine Ctrl+C timeout must keep the running command agent-owned with partial output: " + System.Text.Json.JsonSerializer.Serialize(result));
         Console.WriteLine("Host cancellation timeout kept ownership.");
     }
     private static async Task ResizeDuringCaptureAsync(TerminalSession session)

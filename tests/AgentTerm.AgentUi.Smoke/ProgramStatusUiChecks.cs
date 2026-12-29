@@ -46,7 +46,7 @@ internal static class ProgramStatusUiChecks
             var report = Report("", ProgramState.Idle, agent, "Waiting for input");
             status.Update([report]);
             var mark = tab.IconSource;
-            Check(mark is PathIconSource { Data: not null }, $"{agent} must have a built-in mark even without a PATH executable icon.");
+            Check(mark is PathIconSource { Data: not null }, $"{agent} must have a built-in path mark even without a PATH executable icon.");
             status.Update([report with { Status = report.Status with { State = ProgramState.Working } }]);
             Check(ReferenceEquals(tab.IconSource, mark), $"{agent} identity must survive activity changes while running.");
         }
@@ -328,7 +328,6 @@ internal static class ProgramStatusUiChecks
         await CaptureAsync(canvas, "icon-working");
         status.Update([working with { Status = working.Status with { Progress = 62 } }]);
         await Task.Delay(300);
-        Check(!Descendants(icon).OfType<ProgressRing>().Any(), "Working tabs must use the dot sweep instead of a progress ring.");
         Check(AutomationProperties.GetHelpText(tab).Contains("Working · 62%"), "Reported progress must remain in accessible status details.");
         await CaptureAsync(canvas, "icon-progress");
         var executableIcon = tab.IconSource;

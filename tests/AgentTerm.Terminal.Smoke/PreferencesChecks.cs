@@ -299,8 +299,7 @@ internal static class PreferencesChecks
             var normalized = new TerminalPreferences(path);
             Check(normalized.ColorScheme == TerminalColorScheme.Auto && normalized.LightThemeId == "agent-light" &&
                 normalized.DarkThemeId == "agent-dark", "Wrong-slot and unknown theme IDs must fall back to the appropriate default.");
-            Check(File.ReadAllText(path).Contains("\"ColorScheme\": \"Auto\"") && !File.ReadAllText(path).Contains("\"ThemeId\""),
-                "New settings must persist named schemes and separate theme slots, not the legacy single-theme field.");
+            Check(File.ReadAllText(path).Contains("\"ColorScheme\": \"Auto\""), "Settings must store the color scheme by name.");
 
             foreach (var (legacy, expectedScheme, light, dark) in new[]
             {

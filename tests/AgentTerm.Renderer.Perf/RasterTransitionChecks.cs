@@ -39,7 +39,11 @@ internal static partial class Program
         Write("\x1b[1;8HX"); await Check("sparse-edit");
         await VerifyOnScreenAsync(window, surface, probe, "the pane");
         var setBackdrop = typeof(TerminalSurface).GetMethod("SetExternalBackdropAttached", Private);
-        if (setBackdrop is not null && Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
+        if (setBackdrop is null)
+            Console.WriteLine("SKIPPED external backdrop transitions: this renderer has no SetExternalBackdropAttached.");
+        else if (!Microsoft.UI.Composition.SystemBackdrops.DesktopAcrylicController.IsSupported())
+            Console.WriteLine("SKIPPED external backdrop transitions: desktop acrylic is not supported on this machine.");
+        else
         {
             var root = (Microsoft.UI.Xaml.Controls.Panel)window.Content;
             using var backdrop = new PaneAcrylicBackdrop();

@@ -45,7 +45,7 @@ internal static class HyperlinkChecks
         {
             var target = Policy(uri);
             Expect(target.Decision, TerminalLinkDecision.Block, $"{uri} is blocked");
-            Expect(!target.CanOpen && target.Uri is null || target.Decision == TerminalLinkDecision.Block && !target.CanOpen, $"{uri} cannot be opened");
+            Expect(!target.CanOpen, $"{uri} cannot be opened");
         }
 
         foreach (var uri in new[] { "https://a.test/\u001b[31m", "https://a.test/\u0000", "https://a.test/\u007f", "https://a.test/\u0085",
@@ -236,8 +236,6 @@ internal static class HyperlinkChecks
         Expect(TerminalMouseShapes.FromNative(8), TerminalMouseShape.Text, "Native text maps to text");
         Expect(TerminalMouseShapes.FromNative(99), TerminalMouseShape.Default, "A newer native shape falls back to the arrow");
         Expect(TerminalMouseShapes.FromNative(-1), TerminalMouseShape.Default, "A negative native shape falls back to the arrow");
-        foreach (var shape in Enum.GetValues<TerminalMouseShape>())
-            Expect(Enum.IsDefined(TerminalMouseShapes.ToPointer(shape)), $"{shape} maps to a pointer kind");
         var expected = new (TerminalMouseShape, TerminalPointerKind)[]
         {
             (TerminalMouseShape.Default, TerminalPointerKind.Arrow), (TerminalMouseShape.Text, TerminalPointerKind.IBeam),

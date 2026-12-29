@@ -32,9 +32,6 @@ internal sealed class ProgressAggregator(IEffectHost host)
 
     internal void Remove(object source) => Update(source, 0, null, 0);
 
-    /// <summary>What the host was last told for a window.</summary>
-    internal TaskbarProgress Shown(nint window) => _shown.GetValueOrDefault(window, TaskbarProgress.None);
-
     private void Refresh(nint window)
     {
         var best = _entries.Where(entry => entry.Window == window)

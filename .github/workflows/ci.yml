@@ -59,4 +59,4 @@ jobs:
         with:
           dotnet-version: 11.0.x
       - shell: pwsh
-        run: ./scripts/check.ps1
+        run: ./scripts/check.ps1 -Desktop

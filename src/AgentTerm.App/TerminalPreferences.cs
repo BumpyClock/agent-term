@@ -118,13 +118,6 @@ public sealed class TerminalPreferences
         Save(settings with { Effects = effects?.Normalize() ?? _settings.Effects }, profiles);
     }
 
-    /// <summary>Saves what programs may ask the terminal to do. Open panes pick it up through <see cref="Changed"/>.</summary>
-    public void UpdateEffects(TerminalEffectOptions effects)
-    {
-        ArgumentNullException.ThrowIfNull(effects);
-        Save(_settings with { Effects = effects.Normalize() }, _profiles);
-    }
-
     private void Save(Settings settings, IReadOnlyDictionary<string, ProfileAppearanceOverride> profiles)
     {
         Directory.CreateDirectory(Path.GetDirectoryName(_path)!);

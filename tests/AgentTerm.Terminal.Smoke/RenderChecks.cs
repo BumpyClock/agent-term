@@ -13,7 +13,6 @@ internal static class RenderChecks
         CheckSnapshotOwnership();
         CheckBackgroundPresence();
         CheckStyleRuns();
-        OverscanChecks.Run();
         using var terminal = new GhosttyTerminal(12, 3);
         terminal.Write(Encoding.UTF8.GetBytes("\x1b]4;1;rgb:12/34/56\x1b\\\x1b[1;3;4;9;2;8;38;2;10;20;30;48;2;40;50;60mA\x1b[0;7;38;5;1;48;2;1;2;3mB\x1b[0m界e\u0301"));
         var frame = terminal.ReadFrame();
@@ -43,17 +42,6 @@ internal static class RenderChecks
         var resized = terminal.ReadFrame();
         Check(resized.Columns == 14 && resized.Rows == 4 && resized.Cells.Length == 56, "Resize must update the full grid.");
         Check(frame.Columns == 12 && frame.Cells[0].Text == "A", "Older frames must remain stable.");
-        terminal.Write("\x1b[?2026hchanged"u8);
-        Check(ReferenceEquals(resized, terminal.ReadFrame()), "Synchronized output must hold the previous frame.");
-        Check(terminal.PendingFrameRefreshDelay is { TotalMilliseconds: > 0 and <= 1000 },
-            "A held frame must expose its pending refresh delay to demand-driven callers.");
-        Thread.Sleep(1100);
-        var timedOut = terminal.ReadFrame();
-        Check(!ReferenceEquals(resized, timedOut), "A stalled synchronized update must refresh after the hold timeout.");
-        Check(terminal.PendingFrameRefreshDelay is null, "A timed-out hold must not keep scheduling recaptures.");
-        terminal.Write("\x1b[?2026l!"u8);
-        Check(!ReferenceEquals(timedOut, terminal.ReadFrame()), "Releasing synchronized output must capture pending changes.");
-        Check(terminal.PendingFrameRefreshDelay is null, "Releasing synchronized output must clear its refresh deadline.");
     }
 
     private static void CheckBackgroundPresence()

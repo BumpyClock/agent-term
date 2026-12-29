@@ -57,7 +57,6 @@ public sealed partial class GhosttyTerminal
         if (work is null || work.Key != key)
         {
             ThrowIfFailed(SearchNative.ghostty_search_feed(_highlightSearch!), "Could not feed search highlights.");
-            HighlightFeeds++;
             var count = ReadMatches(_highlightSearch!, SearchDataViewportMatches);
             var candidates = new ScreenSpan?[count];
             for (var i = 0; i < count; i++) candidates[i] = ToScreen(_matchScratch[i]);

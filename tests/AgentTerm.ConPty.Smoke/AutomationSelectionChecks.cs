@@ -11,8 +11,7 @@ internal static class AutomationSelectionChecks
     {
         await using var session = new TerminalSession(80, 24, TestShell.Profile);
         const BindingFlags flags = BindingFlags.Instance | BindingFlags.NonPublic;
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", flags)!.GetValue(session)!;
-        terminal.Write("HELLO automation"u8);
+        session.ProcessOutput("HELLO automation"u8.ToArray());
         var frame = session.ReadFrame();
 
         Expect(TerminalSelectionOutcome.Applied, session.SelectFrameRange(frame, 0, 0, 4, 0, Ample), "A current frame range");
@@ -26,7 +25,7 @@ internal static class AutomationSelectionChecks
 
         Expect(TerminalSelectionOutcome.Applied, session.ClearSelection(Ample), "An idle clear");
         Selected(session, null, "An idle clear removes the selection");
-        terminal.Write(" changed"u8);
+        session.ProcessOutput(" changed"u8.ToArray());
         Expect(TerminalSelectionOutcome.Stale, session.SelectFrameRange(frame, 0, 0, 4, 0, Ample), "A range from an older frame");
         Selected(session, null, "A stale range selects nothing");
 

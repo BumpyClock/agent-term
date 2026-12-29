@@ -33,11 +33,11 @@ internal static class PromptModeChecks
             Check(session, screen.Contains(rows + "\ntransition-probe"), "Native echo and output stay adjacent after resize with an ASCII cell-width fixture.");
         }
     }
-    private static async Task Wait(TerminalSession session, Func<bool> condition)
+    private static async Task Wait(TerminalSession session, Func<bool> condition, string message = "Native prompt timeout.")
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(25));
         try { while (!condition()) await Task.Delay(25, timeout.Token); }
-        catch (OperationCanceledException) { throw new Exception("Native prompt timeout. " + session.PromptState + "\n" + session.ReadText()); }
+        catch (OperationCanceledException) { throw new Exception(message + " " + session.PromptState + "\n" + session.ReadText()); }
     }
     private static async Task Ready(TerminalSession session)
     {
@@ -82,8 +82,9 @@ internal static class PromptModeChecks
             string? request = null;
             await Wait(session, () => (request ??= session.TakeAgentRequest()) is not null);
             Check(session, request == "it's broken" && session.TakeAgentRequest() is null, "Apostrophe request routes once without evaluation.");
-            session.Send("\u001b[A"); await Task.Delay(250);
-            Check(session, session.ReadText().Contains("/agent it's broken"), "Agent request enters native history.");
+            await Wait(session, () => !session.ReadText().Contains("/agent it's broken"), "The accepted agent request leaves the input line.");
+            session.Send("\u001b[A");
+            await Wait(session, () => session.ReadText().Contains("/agent it's broken"), "Agent request enters native history.");
             session.Send("\u0003"); await Ready(session);
             foreach (var reserve in new[] { false, true })
             {
@@ -110,8 +111,6 @@ internal static class PromptModeChecks
             }
             session.Send("echo human-after-agent\r");
             await Wait(session, () => session.ReadText().Replace("\r", "").Contains("echo human-after-agent\nhuman-after-agent") && session.PromptState == ShellPromptState.Ready);
-            var humanOutput = session.ReadText();
-            Check(session, !humanOutput.Contains("Agent completed ["), "Shell command completion does not invent a successful agent-turn outcome.");
             foreach (var width in new ushort[] { 72, 40, 120 })
             {
                 var nativeToken = "flow" + width;

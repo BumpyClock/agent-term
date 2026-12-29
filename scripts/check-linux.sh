@@ -74,4 +74,4 @@ dotnet run --project "$root/tests/AgentTerm.Terminal.Smoke/AgentTerm.Terminal.Sm
 
 dotnet run --project "$root/tests/AgentTerm.Agents.Smoke/AgentTerm.Agents.Smoke.csproj" -c Release
 
-dotnet run --project "$root/tests/AgentTerm.Copilot.Smoke/AgentTerm.Copilot.Smoke.csproj" -c Release -- --normalization-only
+dotnet run --project "$root/tests/AgentTerm.Copilot.Smoke/AgentTerm.Copilot.Smoke.csproj" -c Release

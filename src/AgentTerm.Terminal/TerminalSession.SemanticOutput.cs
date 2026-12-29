@@ -14,14 +14,4 @@ public sealed partial class TerminalSession
             return _terminal.ReadCommandOutput(screenRow, column);
         }
     }
-
-    /// <summary>Search highlights for the live terminal. Tests only; frames carry their own captured highlights.</summary>
-    internal TerminalSearchHighlights? ReadSearchHighlights()
-    {
-        lock (_renderGate) using (_gate.Enter())
-        {
-            ThrowIfClosed();
-            return _terminal.PrepareSearchHighlightsSynchronously();
-        }
-    }
 }

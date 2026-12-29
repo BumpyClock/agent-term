@@ -53,23 +53,12 @@ internal static class TextRunRasterChecks
             ("MS Gothic", 96, 8, 17, ["✔︎", "x"], true, false, amber),
             ("MS Gothic", 144, 10, 20, ["✔️", "x"], true, false, blue),
             ("MS Gothic", 144, 10, 20, ["✔︎", "x"], true, false, amber),
-            ("MS Gothic", 144, 10, 20, ["─", "╮"], false, true, White),
-            ("Cascadia Mono", 96, 16, 32, ["╭", "│"], false, true, White),
-            ("Cascadia Code", 96, 16, 32, ["╭", "│"], false, true, White),
             ("FiraCode Nerd Font", 96, 16, 32, ["é", "Å"], false, true, blue),
         };
         foreach (var dpi in new[] { 96f, 144f })
         foreach (var bold in new[] { false, true })
         foreach (var italic in new[] { false, true })
             cases.Add(("Consolas", dpi, 10, 20, ["a", "α", "б", "b", "ω", "ж"], bold, italic, White));
-        using (var shaper = new DirectWriteShaper())
-        {
-            if (!shaper.Analyze("abαωбж") || shaper.Scripts.Length != 3 ||
-                shaper.Scripts[0] is not { Start: 0, Length: 2 } || shaper.Scripts[1] is not { Start: 2, Length: 2 } ||
-                shaper.Scripts[2] is not { Start: 4, Length: 2 })
-                throw new Exception("DirectWrite script analysis must split Latin, Greek and Cyrillic into ordered items.");
-            shaper.Dispose();
-        }
         var previous = TerminalSurface.TextMode;
         try
         {

@@ -4,19 +4,21 @@ static class TimelineChecks
 {
     public static void Run()
     {
-        static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
         var timeline = new AgentTimeline();
         var turn = Guid.NewGuid();
         timeline.Message(turn, MessageRole.User, "bounded calls");
         for (var i = 0; i < 300; i++)
         {
             timeline.Apply(new ToolStarted(turn, i.ToString(), "fixture", ToolCategory.Command, "command " + i, "command " + i));
-            timeline.Apply(new ToolOutput(turn, i.ToString(), new string('x', 20000)));
+            timeline.Apply(new ToolOutput(turn, i.ToString(), new string('x', 20000) + "end of " + i));
             timeline.Apply(new ToolCompleted(turn, i.ToString(), WorkStatus.Succeeded));
         }
         var groups = timeline.Entries.OfType<TimelineWorkGroup>().ToArray();
-        Check(timeline.HasTrimmed && groups.Sum(g => g.Tools.Count) <= 256 && groups.All(g => g.Tools.Count <= 64), "Tool retention is bounded and omission is visible");
-        Check(groups.SelectMany(g => g.Tools).All(t => t.Output.Length <= AgentTimeline.TextLimit), "Every tool output is bounded");
+        var kept = groups.SelectMany(g => g.Tools).Select(t => int.Parse(t.CallId)).ToArray();
+        Check(groups.All(group => group.Tools.Count <= 64), "A work group may hold at most 64 calls.");
+        Check(timeline.HasTrimmed && kept.Length is >= 64 and <= 256, $"A long turn must keep 64 to 256 calls and mark trimming. Kept {kept.Length}, trimmed {timeline.HasTrimmed}.");
+        Check(kept.SequenceEqual(Enumerable.Range(300 - kept.Length, kept.Length)), "The newest calls are kept, in order");
+        Check(groups.SelectMany(g => g.Tools).All(t => t.Output.Length <= AgentTimeline.TextLimit && t.Output.StartsWith("[Earlier text omitted]", StringComparison.Ordinal) && t.Output.EndsWith("end of " + t.CallId, StringComparison.Ordinal)), "Long output keeps its newest text within the limit and marks the omission");
         timeline.Apply(new ToolOutput(turn, "0", "late old output"));
         Check(!groups.SelectMany(g => g.Tools).Any(t => t.Output.Contains("late old output")), "Trimmed call output cannot overwrite retained calls");
         var next = Guid.NewGuid();
@@ -55,6 +57,47 @@ static class TimelineChecks
         Check(priorityGroup.Summary == "Running late", "An executing call takes priority over a newer pending call");
         priority.Apply(new ToolCompleted(blank, "late", WorkStatus.Succeeded));
         Check(priorityGroup.Summary == "Pending queued", "Pending calls remain visible after execution finishes");
+        ChangeNotifications();
+        SettleOneTurn();
+    }
+
+    private static void Check(bool ok, string message) { if (!ok) throw new Exception(message); }
+
+    private static void ChangeNotifications()
+    {
+        var timeline = new AgentTimeline();
+        var turn = Guid.NewGuid();
+        timeline.Apply(new ToolStarted(turn, "one", "fixture", ToolCategory.Command, "one", "one"));
+        var group = timeline.Entries.OfType<TimelineWorkGroup>().Single();
+        void Redraws(string change, bool expected, Action apply)
+        {
+            var before = group.Revision;
+            apply();
+            Check(group.Revision != before == expected, $"{change} must {(expected ? "" : "not ")}redraw the work row.");
+        }
+        Redraws("A second call", true, () => timeline.Apply(new ToolStarted(turn, "two", "fixture", ToolCategory.Command, "two", "two")));
+        Redraws("A repeated start", false, () => timeline.Apply(new ToolStarted(turn, "two", "fixture", ToolCategory.Command, "two", "two")));
+        Redraws("Execution", true, () => timeline.Apply(new ToolExecuting(turn, "one")));
+        Redraws("Output", true, () => timeline.Apply(new ToolOutput(turn, "one", "text")));
+        Redraws("Completion", true, () => timeline.Apply(new ToolCompleted(turn, "one", WorkStatus.Succeeded)));
+        Redraws("A reasoning summary", true, () => timeline.Apply(new ReasoningSummary(turn, "summary")));
+        Redraws("The same reasoning summary", false, () => timeline.Apply(new ReasoningSummary(turn, "summary")));
+        Redraws("Another turn's output", false, () => timeline.Apply(new ToolOutput(Guid.NewGuid(), "two", "text")));
+        Redraws("Settling a turn with a running call", true, () => timeline.Settle(turn));
+        Check(group.Tools is [{ Status: WorkStatus.Succeeded }, { Status: WorkStatus.Cancelled }], "Settling cancels only the call that was still running");
+    }
+
+    private static void SettleOneTurn()
+    {
+        var timeline = new AgentTimeline();
+        var ended = Guid.NewGuid();
+        var other = Guid.NewGuid();
+        timeline.Apply(new ToolStarted(ended, "call", "fixture", ToolCategory.Command, "ended", "ended"));
+        timeline.Apply(new ToolStarted(other, "call", "fixture", ToolCategory.Command, "other", "other"));
+        timeline.Settle(ended);
+        var groups = timeline.Entries.OfType<TimelineWorkGroup>().ToArray();
+        Check(groups.Single(g => g.Turn == ended).Tools[0].Status == WorkStatus.Cancelled, "Ending a turn cancels its running call");
+        Check(groups.Single(g => g.Turn == other).Active, "Ending one turn must not cancel another turn's call");
     }
 }
 

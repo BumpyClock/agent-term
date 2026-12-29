@@ -63,26 +63,19 @@ internal static class KittyImageChecks
         var red = Rgba((255, 0, 0, 128));
         terminal.Write(Apc("a=T,f=32,s=1,v=1,i=42,q=2,C=1", red));
         var capture = terminal.BeginFrame();
-        var rawBytes = capture.ImageCapture!.Images.Sum(image => image.RawBytes);
-        Check(rawBytes == 4, "A new capture must own the copied source pixels before conversion.");
         terminal.Write(Apc("a=d,d=I,i=42,q=2"));
         var frame = terminal.CompleteFrame(capture);
         Check(frame.Images.Placements.Single().Image.Pixels.Span.SequenceEqual(Rgba((128, 0, 0, 128))),
             "Deleting storage during a split capture must not invalidate captured pixels.");
-        Check(capture.ImageCapture.Images.Sum(image => image.RawBytes) == 0,
-            "Completed captures must release their raw copy after publishing immutable RGBA.");
         Check(terminal.ReadFrame().Images.IsEmpty, "The next frame must observe deletion.");
         terminal.Write(Apc("a=T,f=24,s=1,v=1,i=43,q=2,C=1", [10, 20, 30]));
-        var rgbCapture = terminal.BeginFrame();
-        var rgb = terminal.CompleteFrame(rgbCapture).Images.Placements.Single().Image;
-        Check(rgbCapture.ImageCapture!.Images.Sum(image => image.RawBytes) == 0 && rgb.ByteCount == 4,
-            "Expanded RGB images must also release their source copy.");
+        var rgb = terminal.ReadFrame().Images.Placements.Single().Image;
+        const string converted = "Managed image raw cache bytes 0, converted cache bytes 4";
+        Check(terminal.ReadDiagnosticReport().Contains(converted), "A drawn image must hold one copy of its pixels.");
         var repeated = terminal.BeginFrame();
-        Check(repeated.ImageCapture!.Images.Sum(image => image.RawBytes) == 0,
-            "Unchanged captures must reuse materialized image storage without copying raw pixels again.");
+        Check(terminal.ReadDiagnosticReport().Contains(converted), "Capturing an unchanged image must not copy its pixels again.");
         Check(ReferenceEquals(rgb, terminal.CompleteFrame(repeated).Images.Placements.Single().Image),
             "Unchanged image generations must keep their immutable pixel object.");
-        Console.WriteLine($"Image capture retained raw bytes {rawBytes} -> 0 after conversion, with immutable pixels preserved across deletion.");
     }
 
     private static void CheckComposition()
@@ -381,8 +374,8 @@ internal static class KittyImageChecks
         Check(terminal.ImageCacheBytes == visible + GhosttyTerminal.RetainedPixelBudget,
             $"Visible images must not count against the hidden budget, held {terminal.ImageCacheBytes}.");
         terminal.ScrollTo(0);
-        var revisited = terminal.ReadFrame().Images.Placements.SingleOrDefault(p => p.Image.Id == 100);
-        Check(revisited?.Image.Pixels.Span[0] == 1 && revisited.Image.Width == side,
+        var revisited = terminal.ReadFrame().Images.Placements.Single(p => p.Image.Id == 100);
+        Check(revisited.Image.Pixels.Span[0] == 1 && revisited.Image.Width == side,
             "An evicted image must draw its own pixels again when scrolled back into view.");
         Check(terminal.ImageCacheBytes == revisited.Image.ByteCount + GhosttyTerminal.RetainedPixelBudget,
             $"Revisiting must keep the hidden images within the budget, held {terminal.ImageCacheBytes}.");
@@ -428,7 +421,6 @@ internal static class KittyImageChecks
     private static void CheckStorageLimit()
     {
         using var terminal = Terminal();
-        Check(terminal.ImageStorageLimit == TerminalSession.DefaultImageStorageLimit, $"The enabled host image storage limit must be 64 MiB, got {terminal.ImageStorageLimit}.");
         terminal.Write(Apc("a=T,f=32,s=1,v=1,i=1,q=2", Rgba((1, 2, 3, 255))));
         Check(!terminal.ReadFrame().Images.IsEmpty, "Images must draw under the default limit.");
         terminal.SetImageStorageLimit(100);

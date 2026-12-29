@@ -15,32 +15,29 @@ internal static class PaneHeaderChecks
     private const double NormalWidth = 718;
     private const double Tolerance = 0.5;
 
-    private sealed record State(string Name, ShellPromptState Prompt, bool EntryUnavailable, AgentState Agent, bool SurfaceOpen, bool Interact)
+    private sealed record State(string Name, ShellPromptState Prompt, bool EntryUnavailable, AgentState Agent, bool SurfaceOpen, bool Interact,
+        bool TaskShown = false, bool TaskLabelShown = false, bool StatusShown = false)
     {
-        public bool TaskShown => !SurfaceOpen && Agent is AgentState.Starting or AgentState.Running or AgentState.Interrupting
-            or AgentState.WaitingForApproval or AgentState.WaitingForInput;
-        public bool TaskLabelShown => TaskShown && Agent is AgentState.WaitingForApproval or AgentState.WaitingForInput;
-        public bool StatusShown => EntryUnavailable || Prompt is ShellPromptState.Unknown or ShellPromptState.Initializing or ShellPromptState.Exited;
         public bool HasText => TaskLabelShown || StatusShown || Interact;
     }
 
     private static readonly State Idle = new("idle", ShellPromptState.Ready, false, AgentState.Idle, false, false);
-    private static readonly State Handoff = new("working with input handoff", ShellPromptState.Executing, false, AgentState.Running, false, true);
+    private static readonly State Handoff = new("working with input handoff", ShellPromptState.Executing, false, AgentState.Running, false, true, TaskShown: true);
 
     private static readonly State[] States =
     [
         Idle,
-        new("starting shell", ShellPromptState.Initializing, false, AgentState.Idle, false, false),
-        new("no integration", ShellPromptState.Unknown, false, AgentState.Idle, false, false),
-        new("Enter handler missing", ShellPromptState.Ready, true, AgentState.Idle, false, false),
-        new("agent starting", ShellPromptState.Executing, false, AgentState.Starting, false, false),
-        new("working", ShellPromptState.Executing, false, AgentState.Running, false, false),
-        new("needs approval", ShellPromptState.Executing, false, AgentState.WaitingForApproval, false, false),
-        new("needs an answer", ShellPromptState.Executing, false, AgentState.WaitingForInput, false, false),
+        new("starting shell", ShellPromptState.Initializing, false, AgentState.Idle, false, false, StatusShown: true),
+        new("no integration", ShellPromptState.Unknown, false, AgentState.Idle, false, false, StatusShown: true),
+        new("Enter handler missing", ShellPromptState.Ready, true, AgentState.Idle, false, false, StatusShown: true),
+        new("agent starting", ShellPromptState.Executing, false, AgentState.Starting, false, false, TaskShown: true),
+        new("working", ShellPromptState.Executing, false, AgentState.Running, false, false, TaskShown: true),
+        new("needs approval", ShellPromptState.Executing, false, AgentState.WaitingForApproval, false, false, TaskShown: true, TaskLabelShown: true),
+        new("needs an answer", ShellPromptState.Executing, false, AgentState.WaitingForInput, false, false, TaskShown: true, TaskLabelShown: true),
         Handoff,
-        new("approval with input handoff", ShellPromptState.Executing, false, AgentState.WaitingForApproval, false, true),
+        new("approval with input handoff", ShellPromptState.Executing, false, AgentState.WaitingForApproval, false, true, TaskShown: true, TaskLabelShown: true),
         new("surface open with input handoff", ShellPromptState.Executing, false, AgentState.Running, true, true),
-        new("shell exited while stopping with handoff", ShellPromptState.Exited, false, AgentState.Interrupting, false, true),
+        new("shell exited while stopping with handoff", ShellPromptState.Exited, false, AgentState.Interrupting, false, true, TaskShown: true, StatusShown: true),
     ];
 
     internal static async Task RunAsync(Window window)
@@ -95,7 +92,6 @@ internal static class PaneHeaderChecks
         Check(Math.Abs(header.ActualWidth - width) < Tolerance, $"{where}: the header measured {header.ActualWidth} DIP.");
         Check(header.Compact == compact, $"{where}: expected compact={compact}, got {header.Compact}.");
 
-        Check(bar.FindName("RawTerminalButton") is null, $"{where}: the removed display toggle returned.");
         var task = Named<Button>(bar, "TaskStatusButton");
         var interact = Named<Button>(bar, "InteractButton");
         var menu = Named<Button>(header, "PaneMenuButton");
@@ -117,10 +113,12 @@ internal static class PaneHeaderChecks
         Check(IsShown(status) == state.StatusShown, $"{where}: shell status must remain visible in both layouts.");
         if (state.StatusShown)
         {
-            var detail = AutomationProperties.GetName(status);
-            Check(detail.Length > 0 && Equals(ToolTipService.GetToolTip(status), detail), $"{where}: shell status needs its full accessible explanation and tooltip.");
-            if (state.Prompt == ShellPromptState.Unknown || state.EntryUnavailable)
-                Check(detail.Contains("/agent lines run as ordinary commands"), $"{where}: missing /agent integration needs an explanation.");
+            foreach (var (surface, detail) in new[] { ("accessible name", AutomationProperties.GetName(status)), ("tooltip", ToolTipService.GetToolTip(status) as string ?? "") })
+            {
+                Check(detail.Length > status.Text.Length, $"{where}: the shell status {surface} must explain more than the visible text.");
+                if (state.Prompt == ShellPromptState.Unknown || state.EntryUnavailable)
+                    Check(detail.Contains("/agent lines run as ordinary commands"), $"{where}: the {surface} must explain the missing /agent integration.");
+            }
         }
         if (!compact)
         {

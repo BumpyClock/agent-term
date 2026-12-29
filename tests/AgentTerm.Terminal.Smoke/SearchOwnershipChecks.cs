@@ -1,4 +1,3 @@
-using System.Reflection;
 using System.Text;
 using AgentTerm.Terminal;
 
@@ -10,12 +9,7 @@ internal static class SearchOwnershipChecks
         foreach (bool clearWithOutput in new[] { false, true })
         {
             await using var session = new TerminalSession(60, 4);
-            var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-            var gate = typeof(TerminalSession).GetField("_gate", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-            lock (gate)
-            {
-                terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 14000).Select(i => $"needle {i:D5}\r\n"))));
-            }
+            session.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 14000).Select(i => $"needle {i:D5}\r\n"))));
             bool replaced = false;
             var result = await session.FindAsync("needle", true, true, new ProgressAction(value =>
             {
@@ -26,12 +20,9 @@ internal static class SearchOwnershipChecks
                 replaced = true;
                 if (clearWithOutput)
                 {
-                    lock (gate)
-                    {
-                        terminal.Write("\u001bc"u8);
-                        if (terminal.HasSelection()) throw new Exception("Reset output did not clear the provisional selection.");
-                        terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("needle after reset\r\n", 200))));
-                    }
+                    session.ProcessOutput("\u001bc"u8.ToArray());
+                    if (session.HasSelection) throw new Exception("Reset output did not clear the provisional selection.");
+                    session.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("needle after reset\r\n", 200))));
                 }
                 else
                 {
@@ -50,11 +41,10 @@ internal static class SearchOwnershipChecks
     private static async Task CheckRefreshAsync()
     {
         await using var session = new TerminalSession(60, 4);
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 50).Select(i => $"needle {i}\r\n" + string.Concat(Enumerable.Repeat("blank\r\n", 10))))));
+        session.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 50).Select(i => $"needle {i}\r\n" + string.Concat(Enumerable.Repeat("blank\r\n", 10))))));
         if (!(await session.FindAsync("needle", false)).Found) throw new Exception("Refresh fixture needs a selected match.");
         var before = session.ReadFrame().Viewport.Offset;
-        terminal.Write("other output\r\n"u8);
+        session.ProcessOutput("other output\r\n"u8.ToArray());
         var refreshed = await session.FindAsync("needle", true, retainSelection: true);
         if (!refreshed.Found || session.ReadSelectionText() != "needle" || session.ReadFrame().Viewport.Offset != before)
             throw new Exception("Automatic refresh must retain the selected match and viewport.");
@@ -62,18 +52,17 @@ internal static class SearchOwnershipChecks
         if (session.ReadFrame().Viewport.Offset >= before) throw new Exception("Explicit previous must advance to an older match.");
         await session.FindAsync("needle", true);
         if (session.ReadFrame().Viewport.Offset != before) throw new Exception("Explicit next must return to the newer match.");
-        terminal.Write("\u001b[2J\u001b[HNEEDLE K"u8);
+        session.ProcessOutput("\u001b[2J\u001b[HNEEDLE K"u8.ToArray());
         var exact = await session.FindAsync("NEEDLE", false, true, retainSelection: true);
         if (!exact.Found || exact.Matches != 1 || session.ReadSelectionText() != "NEEDLE") throw new Exception("Query/case changes must replace retained selection.");
-        terminal.Write("\u001bcK"u8);
+        session.ProcessOutput("\u001bcK"u8.ToArray());
         if ((await session.FindAsync("k", true)).Found) throw new Exception("Native ASCII case folding must not fold Kelvin sign.");
     }
 
     private static async Task CheckLifetimeAsync()
     {
         await using var session = new TerminalSession(60, 4);
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("needle\r\n", 14000))));
+        session.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Repeat("needle\r\n", 14000))));
         using var cancel = new CancellationTokenSource();
         try
         {
@@ -93,8 +82,7 @@ internal static class SearchOwnershipChecks
     private static async Task CheckCachedNavigationAsync()
     {
         await using var session = new TerminalSession(60, 4);
-        var terminal = (GhosttyTerminal)typeof(TerminalSession).GetField("_terminal", BindingFlags.Instance | BindingFlags.NonPublic)!.GetValue(session)!;
-        terminal.Write(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 2000).Select(i => i % 2 == 0 ? "needle\r\n" : "NEEDLE\r\n"))));
+        session.ProcessOutput(Encoding.UTF8.GetBytes(string.Concat(Enumerable.Range(0, 2000).Select(i => i % 2 == 0 ? "needle\r\n" : "NEEDLE\r\n"))));
         var first = await session.FindAsync("needle", false, true);
         if (!first.Found || first.Matches != 1000 || first.SelectedOrdinal is null) throw new Exception("Exact-case fixture must find 1000 matches with an ordinal.");
         var allocatedBefore = GC.GetTotalAllocatedBytes(precise: true);
@@ -110,12 +98,13 @@ internal static class SearchOwnershipChecks
             previous = next;
         }
         Console.WriteLine($"Exact navigation allocated {GC.GetTotalAllocatedBytes(precise: true) - allocatedBefore} bytes across 20 actions including frame capture.");
-        terminal.Write("needle\r\n"u8);
+        session.ProcessOutput("needle\r\n"u8.ToArray());
         var changed = await session.FindAsync("needle", true, true);
         if (changed.Matches != 1001) throw new Exception("New output must invalidate cached exact counts.");
-        terminal.Resize(4, 4);
+        await session.StopAsync();
+        session.Resize(4, 4);
         if ((await session.FindAsync("needle", true, true)).Matches != 1001) throw new Exception("Reflow must preserve exact matching after cache invalidation.");
-        terminal.Write("\u001bcNEEDLE"u8);
+        session.ProcessOutput("\u001bcNEEDLE"u8.ToArray());
         if ((await session.FindAsync("needle", true, true)).Matches != 0 || (await session.FindAsync("NEEDLE", true, true)).Matches != 1)
             throw new Exception("Reset and query replacement must discard exact classification.");
     }
