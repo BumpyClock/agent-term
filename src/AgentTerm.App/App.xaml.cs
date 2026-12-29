@@ -4,6 +4,13 @@ namespace AgentTerm_App;
 
 public partial class App : Application
 {
+#if DEBUG
+    internal const string BuildSuffix = " (Dev)";
+#else
+    internal const string BuildSuffix = "";
+#endif
+    internal const string DisplayName = "AgentTerm" + BuildSuffix;
+
     internal static AgentTerm.Agents.IAgentHarness AgentHarness { get; } = new AgentTerm.Copilot.CopilotHarness();
     private Window? _window;
 

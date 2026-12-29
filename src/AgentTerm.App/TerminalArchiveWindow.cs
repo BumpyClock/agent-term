@@ -27,7 +27,7 @@ internal sealed class TerminalArchiveWindow : Window
     public TerminalArchiveWindow(GhosttyTerminal terminal, string name)
     {
         _terminal = terminal;
-        Title = name + " · Offline terminal archive";
+        Title = name + " · Offline terminal archive" + App.BuildSuffix;
         var root = new Grid { Padding = new Thickness(12), RowSpacing = 8 };
         root.PreviewKeyDown += (_, e) =>
         {

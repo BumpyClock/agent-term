@@ -40,6 +40,7 @@ internal sealed partial class SettingsWindow : Window
     {
         _profiles = profiles;
         InitializeComponent();
+        Title = "AgentTerm Settings" + App.BuildSuffix;
         _programs = new EffectsSettingsPanel((Style)SettingsNavigation.Resources["SettingCard"], (Style)SettingsNavigation.Resources["SettingLabel"],
             (Style)SettingsNavigation.Resources["SettingDescription"]);
         _programs.Changed += () => { if (!_updatingControls) UpdateActions(); };

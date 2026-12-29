@@ -301,16 +301,23 @@ internal static partial class StartupChecks
         void Emit(string value) => typeof(TerminalSession).GetMethod("ProcessOutput", BindingFlags.Instance | BindingFlags.NonPublic)!
             .Invoke(Field<TerminalSession>(page, "_session"), [new ReadOnlyMemory<byte>(Encoding.UTF8.GetBytes(value))]);
         string Header() => item.Header as string ?? "";
+        var assembly = typeof(App).Assembly;
+        var debug = assembly.GetCustomAttribute<AssemblyConfigurationAttribute>()!.Configuration == "Debug";
+        var appName = debug ? "AgentTerm (Dev)" : "AgentTerm";
+        var product = assembly.GetCustomAttribute<AssemblyProductAttribute>()!.Product;
+        var label = ((TextBlock)((FrameworkElement)window.Content).FindName("TitleBarAppName")).Text;
+        if (product != (debug ? "Agent Term (Dev)" : "Agent Term") || label != appName)
+            throw new Exception($"Expected branding for {appName}, got product <{product}> and title bar <{label}>.");
         Emit("\u001b]0;" + Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "cmd.exe") + "\a");
         await Task.Delay(600);
         if (Header() != "Command Prompt") throw new Exception($"An executable-path console title replaced the shell name: <{Header()}>.");
         Emit("\u001b]2;⠂ Fix the tab title\u001b\\");
         await WaitAsync(() => Header() == "Fix the tab title", "program title in tab header");
-        if (window.Title != "Fix the tab title - AgentTerm") throw new Exception($"Window title did not follow the tab: <{window.Title}>.");
+        if (window.Title != $"Fix the tab title - {appName}") throw new Exception($"Window title did not follow the tab: <{window.Title}>.");
         Emit("\u001b]0;✳ Claude Code\a");
         await WaitAsync(() => Header() == "Claude Code", "spinner prefix removed from title");
         Emit("\u001b]0;\a");
-        await WaitAsync(() => Header() == "Command Prompt" && window.Title == "Command Prompt - AgentTerm", "empty title restores shell name");
+        await WaitAsync(() => Header() == "Command Prompt" && window.Title == $"Command Prompt - {appName}", "empty title restores shell name");
         await AssertOutputAsync(tab, report, "title survivor");
         report.Add("PASS OSC 0/2 titles drive tab header and window title, spinner prefixes trimmed, executable-path and empty titles fall back to the shell name.");
     }
