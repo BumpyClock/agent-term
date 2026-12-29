@@ -29,9 +29,6 @@ internal static class SmoothScrollChecks
         Expect(!motion.IsActive && motion.Position == 11, "Interruption must discard remaining motion.");
         motion.Add(-4, 11, 20, false);
         Expect(!motion.IsActive && motion.Position == 7, "Reduced motion must move immediately.");
-        Expect(!TerminalScrollAnimation.UseHistoryScrolling(true, false) &&
-            TerminalScrollAnimation.UseHistoryScrolling(true, true) &&
-            TerminalScrollAnimation.UseHistoryScrolling(false, false), "Mouse reporting owns wheel unless Shift overrides.");
         Console.WriteLine("Smooth scroll checks passed.");
     }
     private static void Expect(bool value, string message)

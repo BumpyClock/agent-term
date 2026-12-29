@@ -138,7 +138,7 @@ internal static class InputChecks
             keyboard.KeyUp(escape, TerminalModifiers.None) is { Key: 0x1B, Action: TerminalKeyAction.Release },
             "Escape should forward its physical key and preserve unrelated IME text.");
 
-        keyboard.KeyDown(letter, 0x45, ctrlAlt, false, TerminalKeyboardInput.Route.Text, ctrlAlt);
+        keyboard.KeyDown(letter, 0x45, ctrlAlt, false, TerminalKeyboardInput.Route.Text);
         keyboard.KeyDown(tab, 0x09, TerminalModifiers.Shift, false, TerminalKeyboardInput.Route.Direct);
         Expect(keyboard.Character(letter, '€') is { Key: 0x45, Text: "€", Modifiers: ctrlAlt, ConsumedModifiers: ctrlAlt } &&
             keyboard.KeyUp(letter, ctrlAlt) is { Key: 0x45, Action: TerminalKeyAction.Release, Modifiers: ctrlAlt, ConsumedModifiers: ctrlAlt },
@@ -218,7 +218,7 @@ internal static class InputChecks
             keyboard.PendingAscii(letter, 'E') is null,
             "Early character handling must preserve autorepeat and key release.");
 
-        keyboard.KeyDown(letter, 0x45, altGr, false, text, altGr, 'e');
+        keyboard.KeyDown(letter, 0x45, altGr, false, text, 'e');
         Expect(keyboard.PendingAscii(letter, 'E') is null &&
             keyboard.Text(letter, "€") is { Text: "€", ConsumedModifiers: altGr } &&
             keyboard.KeyUp(letter, altGr) is { ConsumedModifiers: altGr },

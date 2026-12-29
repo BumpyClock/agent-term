@@ -30,10 +30,33 @@ public sealed partial class GhosttyTerminal
         get
         {
             ThrowIfDisposed();
-            ThrowIfFailed(MouseNative.ghostty_terminal_get(_handle, 11, out var enabled),
+            ThrowIfFailed(MouseNative.ghostty_terminal_get(_handle, TerminalData.MouseTracking, out var enabled),
                 "Could not read libghostty-vt mouse tracking mode.");
             return enabled != 0;
         }
+    }
+
+    internal TerminalPointerMode ReadPointerMode()
+    {
+        bool tracking = IsMouseTrackingEnabled;
+        return new(tracking, ReadMouseShape(), tracking && ReadShiftCapture(),
+            !tracking && IsAlternateScreen && ReadMode(AlternateScrollMode));
+    }
+
+    internal bool ReadShiftCapture()
+    {
+        int result = MouseNative.ghostty_terminal_get(_handle, TerminalData.MouseShiftCapture, out var enabled);
+        if (result == NativeResult.NoValue) return false;
+        ThrowIfFailed(result, "Could not read libghostty-vt mouse Shift capture.");
+        return enabled != 0;
+    }
+
+    internal ReadOnlySpan<byte> EncodeAlternateScroll(bool up)
+    {
+        if (!IsAlternateScreen || IsMouseTrackingEnabled || !ReadMode(AlternateScrollMode)) return [];
+        // Ghostty's alternate scroll sends cursor sequences even when Kitty key reporting is active.
+        if (ReadMode(CursorKeysMode)) return up ? "\x1bOA"u8 : "\x1bOB"u8;
+        return up ? "\x1b[A"u8 : "\x1b[B"u8;
     }
 
     /// <summary>Encodes a pointer event using the application's current tracking mode and format.</summary>
@@ -137,7 +160,7 @@ public sealed partial class GhosttyTerminal
         }
 
         [LibraryImport(Library)]
-        internal static partial int ghostty_terminal_get(TerminalHandle terminal, int data, out byte enabled);
+        internal static partial int ghostty_terminal_get(TerminalHandle terminal, TerminalData data, out byte enabled);
         [LibraryImport(Library)]
         internal static partial int ghostty_mouse_encoder_new(IntPtr allocator, out IntPtr encoder);
         [LibraryImport(Library)]

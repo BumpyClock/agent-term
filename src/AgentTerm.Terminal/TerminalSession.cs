@@ -346,6 +346,19 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         }
     }
 
+    public void SendAlternateScroll(int notches)
+    {
+        lock (_renderGate) using (_gate.Enter())
+        {
+            ThrowIfClosed();
+            if (InputBlocked || notches == 0) return;
+            var sequence = _terminal.EncodeAlternateScroll(notches > 0);
+            if (sequence.IsEmpty) return;
+            _terminal.ClearSelection();
+            for (int i = 0; i < Math.Abs(notches); i++) _connection.Send(sequence);
+        }
+    }
+
     /// <summary>Returns true when application mouse tracking owns this event, including filtered events.</summary>
     public bool SendMouse(TerminalMouseEvent mouse, TerminalMouseGeometry geometry, TerminalFrame? displayed = null)
     {
@@ -353,7 +366,12 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         {
             ThrowIfClosed();
             if (InputBlocked) return true;
-            if ((mouse.Modifiers & TerminalModifiers.Shift) != 0 || !_terminal.IsMouseTrackingEnabled) return false;
+            if (!_terminal.IsMouseTrackingEnabled) return false;
+            if ((mouse.Modifiers & TerminalModifiers.Shift) != 0 && !_terminal.ReadShiftCapture())
+            {
+                if (mouse.Action != TerminalMouseAction.Release) return false;
+                mouse = mouse with { Modifiers = mouse.Modifiers & ~TerminalModifiers.Shift };
+            }
             var viewport = displayed?.Viewport ?? _terminal.ReadPresentedViewport();
             var activeTop = displayed?.ActiveScreenOffset ?? _terminal.ActiveTop;
             var activeY = mouse.Y - (activeTop - viewport.Offset) * geometry.CellHeight;
@@ -369,15 +387,19 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         }
     }
 
-    public void Paste(string text)
+    public void Paste(string text) => TryPasteFromClipboard(text, allowUnsafe: true);
+
+    /// <summary>False means no input was sent and the user must confirm before retrying.</summary>
+    public bool TryPasteFromClipboard(string text, bool allowUnsafe = false)
     {
         lock (_renderGate) using (_gate.Enter())
         {
             ThrowIfClosed();
-            if (InputBlocked) return;
-            var bytes = _terminal.EncodeClipboardPaste(text);
+            if (InputBlocked) return true;
+            if (!_terminal.TryEncodeClipboardPaste(text, out var bytes, allowUnsafe)) return false;
             if (bytes.Length != 0) PrepareInput();
             _connection.Send(bytes);
+            return true;
         }
     }
 

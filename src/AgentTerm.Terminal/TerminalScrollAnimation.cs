@@ -36,6 +36,4 @@ public sealed class TerminalScrollAnimation
         Position = _start + (Target - _start) * eased;
         if (t >= 1) { Position = Target; IsActive = false; }
     }
-
-    public static bool UseHistoryScrolling(bool mouseTracking, bool shift) => !mouseTracking || shift;
 }

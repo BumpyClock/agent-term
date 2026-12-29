@@ -67,6 +67,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
     private int _zoomWheelDelta;
     private int _applicationWheelDelta;
     private int _applicationHorizontalWheelDelta;
+    private int _alternateWheelDelta;
     private readonly HashSet<TerminalMouseButton> _applicationMouseButtons = [];
     private Point _applicationMousePosition;
     private int _fontSize;
@@ -498,6 +499,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             var snapshot = await session.CaptureFrameAsync();
             if (started != 0) PerformanceCapture.Record(PerformanceMetric.CaptureLatency, Stopwatch.GetElapsedTime(started).TotalMilliseconds, Terminal.CapturePaneId);
             if (_session != session || _state == SessionState.Disposed || !_viewActive || !IsLoaded || _surfaceOpen) return;
+            if (_pointerMode.AlternateScroll != snapshot.PointerMode.AlternateScroll) _alternateWheelDelta = 0;
             _pointerMode = snapshot.PointerMode;
             var presenting = PerformanceCapture.Enabled ? Stopwatch.GetTimestamp() : 0;
             try { PresentTerminalFrame(snapshot.Frame, cards); }
@@ -796,7 +798,8 @@ public sealed partial class MainPage : Page, IAsyncDisposable
                 e.Handled = true;
                 return;
             }
-            if (_state == SessionState.Running && !TerminalScrollAnimation.UseHistoryScrolling(_pointerMode.MouseTracking, Down(VirtualKey.Shift)))
+            var modifiers = Modifiers();
+            if (_state == SessionState.Running && _pointerMode.ReportsMouse(modifiers))
             {
                 StopSmoothScroll();
                 bool horizontal = point.Properties.IsHorizontalMouseWheel;
@@ -808,11 +811,21 @@ public sealed partial class MainPage : Page, IAsyncDisposable
                     ? applicationNotches > 0 ? TerminalMouseButton.WheelRight : TerminalMouseButton.WheelLeft
                     : applicationNotches > 0 ? TerminalMouseButton.WheelUp : TerminalMouseButton.WheelDown;
                 for (var index = 0; index < Math.Abs(applicationNotches); index++)
-                    SendApplicationMouse(point.Position, TerminalMouseAction.Press, button);
+                    SendApplicationMouse(point.Position, TerminalMouseAction.Press, button, modifiers);
                 e.Handled = true;
                 return;
             }
             if (point.Properties.IsHorizontalMouseWheel) return;
+            if (_state == SessionState.Running && _pointerMode.AlternateScroll)
+            {
+                StopSmoothScroll();
+                _alternateWheelDelta += delta;
+                var notches = _alternateWheelDelta / 120;
+                _alternateWheelDelta %= 120;
+                if (notches != 0) QueueSessionUpdate(session, s => s.SendAlternateScroll(notches), refresh: true);
+                e.Handled = true;
+                return;
+            }
             ScrollHistoryWheel(session, -delta / 120.0 * WheelLines());
             e.Handled = true;
 
@@ -825,17 +838,14 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         (uint)Terminal.CellWidth, (uint)Terminal.CellHeight,
         (float)(Terminal.XamlRoot?.RasterizationScale ?? 1));
 
-    private bool SendApplicationMouse(Point point, TerminalMouseAction action, TerminalMouseButton? button, TerminalModifiers? capturedModifiers = null)
+    private bool SendApplicationMouse(Point point, TerminalMouseAction action, TerminalMouseButton? button, TerminalModifiers modifiers)
     {
         if (_state != SessionState.Running || _session is not { } session) return false;
         var geometry = Terminal.Geometry;
         var position = action == TerminalMouseAction.Press && button is not (TerminalMouseButton.WheelUp or TerminalMouseButton.WheelDown
             or TerminalMouseButton.WheelLeft or TerminalMouseButton.WheelRight)
             ? geometry.ToFrame(point) : geometry.ToFrameClamped(point);
-        var modifiers = capturedModifiers ?? Modifiers();
-        if (action == TerminalMouseAction.Release && button is { } released && _applicationMouseButtons.Contains(released))
-            modifiers &= ~TerminalModifiers.Shift;
-        if ((modifiers & TerminalModifiers.Shift) != 0 || !_pointerMode.MouseTracking) return false;
+        if (action != TerminalMouseAction.Release && !_pointerMode.ReportsMouse(modifiers)) return false;
         var mouse = new TerminalMouseEvent(action, button, modifiers, (float)position.X, (float)position.Y);
         var mouseGeometry = MouseGeometry();
         var displayed = _presentedFrame;
@@ -859,7 +869,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
     {
         if (_state == SessionState.Running && _session is { } session)
         {
-            var modifiers = Modifiers() & ~TerminalModifiers.Shift;
+            var modifiers = Modifiers();
             var position = _applicationMousePosition;
             var geometry = MouseGeometry();
             var displayed = _presentedFrame;
@@ -899,7 +909,8 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             if (await HandleLinkPressAsync(e, point, modifiers)) return;
             if (_session != session) return;
             var button = ChangedMouseButton(point);
-            if (modifiers.HasFlag(TerminalModifiers.Shift) && _applicationMouseButtons.Count != 0) ReleaseApplicationMouse();
+            if (!_pointerMode.ShiftCapture && modifiers.HasFlag(TerminalModifiers.Shift) && _applicationMouseButtons.Count != 0)
+                ReleaseApplicationMouse();
             if (!_selecting && button is not null && SendApplicationMouse(point.Position, TerminalMouseAction.Press, button, modifiers))
             {
                 FocusTerminal(FocusState.Pointer);
@@ -1223,15 +1234,14 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             var special = virtualKey is < 0x20 or (>= 0x21 and <= 0x2F) or (>= 0x60 and <= 0x87 and not 0x6C)
                 or 0x5D or 0x90 or 0x91 || IsSidedModifier(key);
             var direct = special || (mods & TerminalModifiers.Super) != 0 || (!altGr && (mods & ctrlAlt) != 0);
-            var layoutCodepoint = TerminalKeyboardLayout.UnshiftedCodepoint(virtualKey, physical.ScanCode);
+            var (layoutCodepoint, layoutText) = TerminalKeyboardLayout.Translate(virtualKey, physical.ScanCode, rawMods, direct);
             var action = _keyboard.KeyDown(physical, virtualKey, rawMods, status.WasKeyDown,
-                direct ? TerminalKeyboardInput.Route.Direct : TerminalKeyboardInput.Route.Text,
-                !direct && altGr ? ctrlAlt : TerminalModifiers.None, layoutCodepoint);
+                direct ? TerminalKeyboardInput.Route.Direct : TerminalKeyboardInput.Route.Text, layoutCodepoint);
             _textKey = direct ? null : physical;
             if (direct)
             {
                 e.Handled = true;
-                ForwardKey(session, new(virtualKey, rawMods, action, null, physical, TerminalModifiers.None, layoutCodepoint));
+                ForwardKey(session, new(virtualKey, rawMods, action, layoutText, physical, TerminalModifiers.None, layoutCodepoint));
                 RefreshLocalInput(session);
             }
         }
@@ -1260,23 +1270,6 @@ public sealed partial class MainPage : Page, IAsyncDisposable
             Clipboard.SetContent(data);
             QueueSessionUpdate(session, s => s.ClearSelection());
             RefreshOutput(session);
-        }
-        catch (Exception exception) { ShowClipboardFailure(exception); }
-    }
-
-    private async Task PasteAsync(TerminalSession session)
-    {
-        if (_state != SessionState.Running) return;
-        try
-        {
-            var content = Clipboard.GetContent();
-            if (!content.Contains(StandardDataFormats.Text)) return;
-            var text = await content.GetTextAsync();
-            if (_session == session && _state == SessionState.Running)
-            {
-                await session.DispatchAsync(s => s.Paste(text));
-                RefreshLocalInput(session);
-            }
         }
         catch (Exception exception) { ShowClipboardFailure(exception); }
     }
@@ -1489,6 +1482,7 @@ public sealed partial class MainPage : Page, IAsyncDisposable
         _zoomWheelDelta = 0;
         _applicationWheelDelta = 0;
         _applicationHorizontalWheelDelta = 0;
+        _alternateWheelDelta = 0;
         _lastClickTime = 0;
         _lastClickColumn = _lastClickRow = -1;
         _clickCount = 0;

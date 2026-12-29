@@ -23,14 +23,35 @@ internal static class MouseSessionChecks
         await WaitAsync(session, "REPORT=1B5B3C36353B333B344D"); // CSI <65;3;4M
         if (session.SendMouse(press with { Modifiers = TerminalModifiers.Shift }, geometry))
             throw new Exception("Shift must return mouse input to local selection.");
+        session.Send("x");
+        await WaitAsync(session, "SHIFT_READY");
+        var shifted = press with { Modifiers = TerminalModifiers.Shift };
+        if (!session.ReadPointerMode().ReportsMouse(shifted.Modifiers) || !session.SendMouse(shifted, geometry))
+            throw new Exception("The program requested Shift mouse reports.");
+        await WaitAsync(session, "REPORT=1B5B3C343B333B344D");
+        session.SendMouse(shifted with { Action = TerminalMouseAction.Release }, geometry);
+        await WaitAsync(session, "REPORT=1B5B3C343B333B346D");
+        session.SetFocus(false);
+        session.Send("f");
+        await WaitAsync(session, "FOCUS_READY");
+        session.SetFocus(true);
+        await WaitAsync(session, "FOCUS=1B5B49");
+        session.SetFocus(false);
+        await WaitAsync(session, "FOCUS=1B5B4F");
         session.Send("d");
         await WaitAsync(session, "MOUSE_DISABLED");
         if (session.SendMouse(press, geometry)) throw new Exception("Disabled mouse tracking must return input to local selection.");
+        session.Send("a");
+        await WaitAsync(session, "ALTERNATE_READY");
+        if (!session.ReadPointerMode().AlternateScroll) throw new Exception("Expected alternate scroll.");
+        session.SendAlternateScroll(1);
+        session.SendAlternateScroll(-1);
+        await WaitAsync(session, "ARROWS=1B5B411B5B42");
         session.Send("q");
         await session.Completion.WaitAsync(TimeSpan.FromSeconds(20));
         await SmartReleaseAsync(profile);
         await HoldMappingAsync(profile);
-        Console.WriteLine("Mouse ConPTY fixture passed press, release, wheel, Shift bypass, tracking disable, and Smart release/held-motion clamping.");
+        Console.WriteLine("Mouse ConPTY checks passed tracking, Shift capture, focus, alternate scrolling and drag clamping.");
     }
 
     private static async Task HoldMappingAsync(ShellProfile profile)
@@ -124,6 +145,11 @@ internal static class MouseSessionChecks
                     Console.Write("\x1b[?1000l\x1b[?1006lMOUSE_DISABLED\r\n");
                     continue;
                 }
+                if (report.Count == 0 && value == 'f')
+                {
+                    Console.Write("\x1b[?1004hFOCUS_READY\r\n");
+                    continue;
+                }
                 if (report.Count == 0 && value == 'h')
                 {
                     Console.Write("\x1b[?1003hHELD_READY\r\n");
@@ -133,6 +159,19 @@ internal static class MouseSessionChecks
                 {
                     for (var i = 0; i < 30; i++) Console.Write($"history-{i}\r\n");
                     Console.Write("\x1b[H\x1b[2JSMART_READY");
+                    continue;
+                }
+                if (report.Count == 0 && value == 'x')
+                {
+                    Console.Write("\x1b[>1sSHIFT_READY\r\n");
+                    continue;
+                }
+                if (report.Count == 0 && value == 'a')
+                {
+                    Console.Write("\x1b[?1000l\x1b[?1049h\x1b[?1007hALTERNATE_READY\r\n");
+                    var arrows = new byte[6];
+                    stream.ReadExactly(arrows);
+                    Console.Write($"ARROWS={Convert.ToHexString(arrows)}\r\n");
                     continue;
                 }
                 if (report.Count == 0 && value == 't')
@@ -153,6 +192,11 @@ internal static class MouseSessionChecks
                     continue;
                 }
                 report.Add((byte)value);
+                if (report.Count == 3 && value is (int)'I' or (int)'O')
+                {
+                    Console.Write($"FOCUS={Convert.ToHexString(report.ToArray())}\r\n");
+                    report.Clear();
+                }
                 if (value is 'M' or 'm')
                 {
                     Console.Write($"REPORT={Convert.ToHexString(report.ToArray())}\r\n");
@@ -162,7 +206,7 @@ internal static class MouseSessionChecks
         }
         finally
         {
-            Console.Write("\x1b[?1000l\x1b[?1006l");
+            Console.Write("\x1b[?1000l\x1b[?1006l\x1b[?1004l");
             SetConsoleMode(input, originalMode);
         }
     }

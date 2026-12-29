@@ -6,6 +6,7 @@ using AgentTerm_App.Effects;
 using Microsoft.Graphics.Canvas;
 using Microsoft.UI.Dispatching;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Automation.Peers;
 using Microsoft.UI.Xaml.Controls;
 using Microsoft.UI.Xaml.Media;
 using Microsoft.UI.Xaml.Shapes;
@@ -31,6 +32,8 @@ internal static partial class StartupChecks
             await WaitAsync(() => ReferenceEquals(surface.PresentedFrame, Presented()), "raster presentation of the captured frame");
         }
         session.SetBottomAnchored(false);
+        await AssertPasteConfirmationAsync(page, session, surface);
+        report.Add("PASS cancelling a multiline paste sends nothing and approving it sends the captured text once.");
         session.ConfigureEffects(new TerminalEffectOptions { Notifications = NotificationStyle.InApp, ClipboardWrite = ClipboardWritePolicy.Ask });
         Emit("\u001bc" + string.Concat(Enumerable.Range(0, Presented().Rows + 80).Select(i => $"history-{i:D3}\r\n")) +
             "\x1b[2J\x1b[H\x1b[4:3;58;2;255;0;0;53mdecorated\x1b[0m\r\n" +
@@ -152,6 +155,28 @@ internal static partial class StartupChecks
         report.Add("PASS save, reopen, raster, read-only input, offline find, and close disposal through the real archive window.");
 
         await AssertRetainedHistoryScrollAsync(page, report);
+    }
+
+    private static async Task AssertPasteConfirmationAsync(MainPage page, TerminalSession session, TerminalSurface surface)
+    {
+        foreach (var approve in new[] { false, true })
+        {
+            var id = Guid.NewGuid().ToString("N")[..8];
+            var paste = page.PasteTextAsync(session, $"echo pasted-^{id}\r");
+            ContentDialog? dialog = null;
+            await WaitAsync(() => (dialog = VisualTreeHelper.GetOpenPopupsForXamlRoot(surface.XamlRoot)
+                .SelectMany(popup => Descendants(popup.Child)).OfType<ContentDialog>()
+                .FirstOrDefault(d => d.IsLoaded && d.PrimaryButtonText == "Paste")) is not null, "paste confirmation");
+            if (dialog!.DefaultButton != ContentDialogButton.Close) throw new Exception("Enter must default to Cancel.");
+            var label = approve ? "Paste" : "Cancel";
+            var button = Descendants(dialog).OfType<Button>().Single(b => Equals(b.Content, label));
+            new ButtonAutomationPeer(button).Invoke();
+            await paste.WaitAsync(TimeSpan.FromSeconds(5));
+            session.Send($"echo fence-^{id}\r");
+            await WaitAsync(() => session.ReadText().Contains($"fence-{id}"), "shell output after paste");
+            var count = session.ReadText().Split($"pasted-{id}").Length - 1;
+            if (count != (approve ? 1 : 0)) throw new Exception($"{label} sent the pasted command {count} times.");
+        }
     }
 
     private static async Task AssertRetainedHistoryScrollAsync(MainPage page, List<string> report)

@@ -2,7 +2,7 @@
 
 Program titles omit directional controls and shell executable paths before applying the display length limit. Unicode grapheme joiners remain intact. Program status marks follow high contrast changes even without new reports. Nested task reports without visible parents retain their full IDs so equal task names remain distinguishable.
 
-A Windows terminal built with WinUI 3 on Windows App SDK 2.6.5, .NET 11, Win2D, Windows ConPTY, and libghostty-vt 1.0.0.
+A Windows terminal built with WinUI 3 on Windows App SDK 2.6.5, .NET 11, Win2D, Windows ConPTY, and libghostty-vt 1.1.0.
 
 Each tab or pane owns an independent shell, terminal state, and scrollback. The profile menu discovers installed PowerShell versions, Command Prompt, and individual WSL distributions. PowerShell loads your normal shell profile. Closing a pane releases its shell; switching tabs preserves it. Stopped and exited sessions keep their history available until restarted or closed.
 
@@ -11,6 +11,8 @@ Tabs read icons directly from the installed shell executable, avoiding generic E
 Child shells receive `TERM=xterm-256color`, `COLORTERM=truecolor`, and `TERM_PROGRAM=AgentTerm`. The app removes inherited `NO_COLOR` from the child environment so launching it from automation does not suppress terminal colors. Other inherited variables remain available and the parent environment is unchanged.
 
 The renderer supports ANSI, indexed, and RGB colors, Unicode cells, text styles, cursor shapes, and alternate screens. History, search, selection, and keyboard encoding use Ghostty's native APIs. Selection pins the viewport while output continues. Typing or pasting returns to live output.
+
+In programs that use the Kitty keyboard protocol, Shift and AltGr produce the text from your Windows keyboard layout. Shortcuts such as Shift+Enter stay distinct from Enter. Programs that request all key events still receive the physical modifiers. Modified letters, punctuation and numeric keypad input use your active layout. Application keypad mode still sends key sequences.
 
 Terminal drawing reuses dirty cells, clipped glyph layouts, and a bitmap of painted content. Opaque panes and panes over an attached system backdrop present changed pixels directly through a per-pane swap chain. Transparent surfaces over ordinary XAML use a composition drawing surface so the UI behind them remains visible. Box-drawing (U+2500 to U+257F) and block element (U+2580 to U+259F) characters are drawn as pixel-snapped shapes in the foreground color instead of font glyphs, so borders join across cells in every font and at every display scale. Idle panes stop requesting frames, and hidden panes release cached GPU content. The [native performance fixture](tests/AgentTerm.Renderer.Perf/README.md) checks simulated ConPTY output, final pixels, scheduling and GC pauses.
 
@@ -55,7 +57,11 @@ An avatar button at the right end of the title bar opens a GitHub dashboard with
 
 Drag beyond the top or bottom to scroll while selecting. Copy joins soft-wrapped text and preserves explicit line breaks. Paste honors bracketed paste mode and sanitizes terminal control characters. Clipboard errors do not stop the shell. Screen switches clear selection. Search wraps; case-insensitive search currently folds ASCII letters only.
 
-Mouse-enabled terminal applications receive clicks, releases, motion, and wheel events through Ghostty's native encoder. Hold **Shift** to use local selection, copy/paste, and scrollback instead. **Ctrl+wheel** still zooms. Passive mouse movement does not jump the viewport to the latest output.
+Mouse-enabled terminal applications receive clicks, releases, motion, and wheel events through Ghostty's native encoder. Hold **Shift** to use local selection, copy/paste, and scrollback unless the program explicitly requests Shift mouse events (XTSHIFTESCAPE). **Ctrl+wheel** still zooms. Passive mouse movement does not jump the viewport to the latest output.
+
+On the alternate screen, the vertical wheel sends Up or Down cursor keys when the program enables alternate scroll (mode 1007) without mouse tracking. Normal scrollback resumes on the primary screen.
+
+When a paste could run commands, Agent Term shows a preview and defaults to **Cancel**. Multiline text goes through without a prompt when the program uses bracketed paste or Kitty paste events. A bracketed paste containing its own end marker still requires confirmation.
 
 IME input uses a native WinUI text input host positioned at the terminal cursor. Composition text stays local until committed, and terminal shortcuts defer to the input method during composition. Supplementary characters such as emoji are sent intact even when Windows delivers their UTF-16 halves separately. Automated checks cover text routing, composition state, and cursor suppression. Live ordinary text, Unicode, physical key input, and mouse selection pass. Real composition and candidate placement still require verification with an installed IME.
 

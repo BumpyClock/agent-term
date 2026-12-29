@@ -59,11 +59,12 @@ internal static class EffectsChecks
         CheckClipboardRead();
         CheckClipboardFaults();
         CheckKittyClipboard();
+        CheckClipboardPasteProtection();
         CheckKittyPaste();
         CheckResizeRequests();
         CheckOrderingAndReset();
         CheckOptionsNormalization();
-        Console.WriteLine("Effects checks passed native bell, notification, progress, clipboard, paste event, and resize callbacks.");
+        Console.WriteLine("Effects checks passed native bell, notification, progress, clipboard, paste protection, and resize callbacks.");
     }
 
     private static void Require(bool condition, string message)
@@ -427,22 +428,42 @@ internal static class EffectsChecks
         }
     }
 
+    private static void CheckClipboardPasteProtection()
+    {
+        using var terminal = new GhosttyTerminal(40, 6);
+        Require(terminal.TryEncodeClipboardPaste("hello é", out var plain) && Encoding.UTF8.GetString(plain) == "hello é",
+            "A single-line paste must be sent without confirmation.");
+
+        const string multiline = "écho one\r\n  echo two\n";
+        Require(!terminal.TryEncodeClipboardPaste(multiline, out var rejected) && rejected.Length == 0 && Reply(terminal) == "",
+            "An unbracketed multiline paste must request confirmation without emitting any bytes.");
+        Require(!terminal.TryEncodeClipboardPaste("echo one\r", out rejected) && rejected.Length == 0 && Reply(terminal) == "",
+            "A lone carriage return can submit input and must also require confirmation.");
+        Require(terminal.TryEncodeClipboardPaste(multiline, out var approved, allowUnsafe: true) &&
+            Encoding.UTF8.GetString(approved) == "écho one\r\r  echo two\r" && Reply(terminal) == "",
+            "Approval must send the original text once, with libghostty's unbracketed line-ending conversion.");
+        Require(terminal.EncodeClipboardPaste(multiline).SequenceEqual(approved),
+            "Programmatic paste must still allow multiline input without confirmation.");
+
+        Feed(terminal, $"{Esc}[?2004h");
+        Require(terminal.TryEncodeClipboardPaste(multiline, out var bracketed) &&
+            Encoding.UTF8.GetString(bracketed) == $"{Esc}[200~{multiline}{Esc}[201~",
+            "Bracketed multiline paste must preserve its line endings without confirmation.");
+        Require(!terminal.TryEncodeClipboardPaste($"one{Esc}[201~two", out rejected) && rejected.Length == 0 && Reply(terminal) == "",
+            "A paste containing the bracket terminator still requires confirmation in bracketed mode.");
+    }
+
     private static void CheckKittyPaste()
     {
         var (terminal, clipboard) = Create();
         using (terminal)
         {
-            var plain = terminal.EncodeClipboardPaste("hello");
-            Require(Encoding.UTF8.GetString(plain) == "hello", "Without paste events a paste should be the plain text.");
-
-            Feed(terminal, $"{Esc}[?2004h");
-            Require(Encoding.UTF8.GetString(terminal.EncodeClipboardPaste("hi")) == $"{Esc}[200~hi{Esc}[201~", "Bracketed paste should still work.");
-            Feed(terminal, $"{Esc}[?2004l");
-
             Feed(terminal, $"{Esc}[?5522h");
             terminal.Effects.Options = terminal.Effects.Options with { ClipboardMaxBytes = 4096 };
-            var pasted = "pasted é" + new string('é', 4096);
-            var pasteEvent = Encoding.UTF8.GetString(terminal.EncodeClipboardPaste(pasted));
+            var pasted = "pasted é\r\n" + new string('é', 4096);
+            Require(terminal.TryEncodeClipboardPaste(pasted, out var bytes),
+                "Kitty mode 5522 must not ask for confirmation even for multiline clipboard text.");
+            var pasteEvent = Encoding.UTF8.GetString(bytes);
             Require(pasteEvent.Contains("5522", StringComparison.Ordinal) && !pasteEvent.Contains("pasted", StringComparison.Ordinal),
                 $"With mode 5522 a paste should be an event, not the text, got <{pasteEvent}>.");
             Require(terminal.TakeResponses().Length == 0, "The paste event should not also be queued as a terminal reply.");
