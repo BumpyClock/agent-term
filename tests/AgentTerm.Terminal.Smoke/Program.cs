@@ -3,6 +3,7 @@ using AgentTerm.Terminal;
 
 var checks = new CheckRunner(args);
 checks.Add("smooth-scroll", SmoothScrollChecks.Run);
+checks.Add("overscan", OverscanChecks.Run);
 checks.Add("host-contract", HostContractChecks.Run);
 checks.Add("snapshot-archive", SnapshotArchiveChecks.Run);
 checks.Add("history-features", HistoryFeatureChecks.Run);

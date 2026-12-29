@@ -8,16 +8,16 @@ internal static class SearchRasterChecks
     internal static void Run(CanvasDevice device)
     {
         using var image = new CanvasRenderTarget(device, 80, 40, 96);
-        foreach (var theme in new[] { "agent-dark", "agent-light" })
+        foreach (var theme in new[] { TerminalThemes.Resolve("agent-dark", false), TerminalThemes.Resolve("agent-light", true) })
         foreach (var acrylic in new[] { false, true })
         {
             using var terminal = new GhosttyTerminal(8, 2);
-            terminal.SetTheme(TerminalThemes.Resolve(theme, false));
+            terminal.SetTheme(theme);
             terminal.Write("界 界"u8);
             terminal.Find("界", true);
             terminal.ClearSelection();
             var frame = terminal.ReadFrame();
-            var context = $"{theme}, acrylic={acrylic}";
+            var context = $"{theme.Id}, acrylic={acrylic}";
             Draw(frame);
             var plain = Corner(7);
             var spans = frame.SearchHighlights!.Spans;

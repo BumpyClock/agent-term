@@ -40,6 +40,9 @@ foreach ($trial in 1..$Trials) {
         try {
             if (-not $process.WaitForExit(120000)) {
                 $process.Kill($true)
+                if (-not $process.WaitForExit(5000)) {
+                    throw "$name trial $trial did not exit after termination. Stopping startup checks."
+                }
                 $failed.Add("$name trial $trial exceeded two minutes.")
             } elseif ($process.ExitCode -ne 0) {
                 $failed.Add("$name trial $trial ended with exit code $($process.ExitCode). Inspect $report.")

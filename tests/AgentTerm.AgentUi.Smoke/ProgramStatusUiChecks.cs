@@ -46,7 +46,7 @@ internal static class ProgramStatusUiChecks
             var report = Report("", ProgramState.Idle, agent, "Waiting for input");
             status.Update([report]);
             var mark = tab.IconSource;
-            Check(mark is not null and not PathIconSource { Data: null } && !ReferenceEquals(mark, shell), $"{agent} must have a built-in mark even without a PATH executable icon.");
+            Check(mark is PathIconSource { Data: not null }, $"{agent} must have a built-in path mark even without a PATH executable icon.");
             status.Update([report with { Status = report.Status with { State = ProgramState.Working } }]);
             Check(ReferenceEquals(tab.IconSource, mark), $"{agent} identity must survive activity changes while running.");
         }

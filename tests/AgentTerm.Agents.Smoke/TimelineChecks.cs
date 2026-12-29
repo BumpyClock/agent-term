@@ -15,7 +15,8 @@ static class TimelineChecks
         }
         var groups = timeline.Entries.OfType<TimelineWorkGroup>().ToArray();
         var kept = groups.SelectMany(g => g.Tools).Select(t => int.Parse(t.CallId)).ToArray();
-        Check(timeline.HasTrimmed && kept.Length is >= 64 and < 300, $"A long turn must drop some calls, keep a useful number and say so. Kept {kept.Length}, trimmed {timeline.HasTrimmed}.");
+        Check(groups.All(group => group.Tools.Count <= 64), "A work group may hold at most 64 calls.");
+        Check(timeline.HasTrimmed && kept.Length is >= 64 and <= 256, $"A long turn must keep 64 to 256 calls and mark trimming. Kept {kept.Length}, trimmed {timeline.HasTrimmed}.");
         Check(kept.SequenceEqual(Enumerable.Range(300 - kept.Length, kept.Length)), "The newest calls are kept, in order");
         Check(groups.SelectMany(g => g.Tools).All(t => t.Output.Length <= AgentTimeline.TextLimit && t.Output.StartsWith("[Earlier text omitted]", StringComparison.Ordinal) && t.Output.EndsWith("end of " + t.CallId, StringComparison.Ordinal)), "Long output keeps its newest text within the limit and marks the omission");
         timeline.Apply(new ToolOutput(turn, "0", "late old output"));

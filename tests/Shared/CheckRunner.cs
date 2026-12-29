@@ -103,6 +103,7 @@ internal sealed class CheckRunner(IEnumerable<string> args)
         catch (OperationCanceledException)
         {
             process.Kill(entireProcessTree: true);
+            await process.WaitForExitAsync();
             throw new TimeoutException($"The child process <{command}> did not exit within {timeoutSeconds} s.");
         }
         if (process.ExitCode != 0) throw new Exception($"The child process <{command}> ended with exit code {process.ExitCode}. Its output is above.");
