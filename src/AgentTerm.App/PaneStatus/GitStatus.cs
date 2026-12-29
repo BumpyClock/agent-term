@@ -64,7 +64,8 @@ internal static class GitStatusParser
                 var fieldCount = record[0] == '2' ? 10 : 9;
                 var fields = record.Split(' ', fieldCount);
                 if (fields.Length != fieldCount) throw new FormatException("Invalid change record.");
-                var mayMatchHead = record[0] == '1' && record[2] != '.' && record[3] != '.' && fields[3] == fields[5];
+                var mayMatchHead = record[0] == '1' && record[2] != '.' && record[3] != '.' &&
+                    fields[3] is "100644" or "100755" && fields[3] == fields[5];
                 changes[fields[^1]] = mayMatchHead ? new(fields[6]) : default;
                 if (record[0] == '2')
                 {

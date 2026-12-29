@@ -448,6 +448,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
     private static readonly TimeSpan CursorEchoLimit = TimeSpan.FromMilliseconds(50);
     private readonly ManualResetEventSlim _cursorSettled = new(true);
     private long _cursorAnswered;
+    internal bool CursorReplyPending => !_cursorSettled.IsSet;
 
     private TerminalGate.Scope EnterWithCursorSettled()
     {
@@ -455,7 +456,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
         while (true)
         {
             var scope = _gate.Enter();
-            if (_cursorSettled.IsSet) return scope;
+            if (!CursorReplyPending) return scope;
             var remaining = CursorEchoLimit - Stopwatch.GetElapsedTime(Math.Min(started, _cursorAnswered));
             if (remaining <= TimeSpan.Zero)
             {
@@ -571,7 +572,7 @@ public sealed partial class TerminalSession : IAsyncDisposable, IHostTerminal
                 _stream.Write(bytes.Span[..length]);
                 if (redraw.HasValue && _prompt.State != ShellPromptState.Ready)
                     _progress.Sample(_terminal, DateTimeOffset.UtcNow, _prompt.State == ShellPromptState.Executing);
-                if (!_cursorSettled.IsSet && _terminal.AtSequenceBoundary()) _cursorSettled.Set();
+                if (CursorReplyPending && _terminal.AtSequenceBoundary()) _cursorSettled.Set();
                 foreach (var reply in _terminal.TakeResponses())
                 {
                     if (_disposeTask is not null) continue;

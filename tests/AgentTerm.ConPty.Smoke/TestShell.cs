@@ -5,8 +5,6 @@ internal static class TestShell
 {
     private const string HomeVariable = "AGENT_TERM_SMOKE_HOME";
 
-    // PSReadLine saves history under USERPROFILE. A private folder keeps these commands out of the user's history, and keeps
-    // another copy of the suite from saving the same text, which makes Up skip this shell's own newest command.
     [ModuleInitializer]
     internal static void IsolateHome()
     {

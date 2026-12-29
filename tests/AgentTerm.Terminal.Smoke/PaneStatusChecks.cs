@@ -30,6 +30,9 @@ internal static class PaneStatusChecks
         var (detached, _) = GitStatusParser.ParseStatus($"# branch.oid {oid}\0# branch.head (detached)\0");
         Check(detached.Kind == GitBranchKind.Detached && detached.BranchLabel == "detached aaaaaaaa", "Detached HEAD must show its short commit.");
         Check(GitStatusParser.ParseLines("2\t1\tname\0-\t-\tnew\0", changes).Lines == new GitLineChanges(2, 1, true), "Binary entries must not contribute line totals.");
+        var (_, links) = GitStatusParser.ParseStatus($"# branch.oid {oid}\0# branch.head main\01 MM N... 120000 120000 120000 {oid} {oid} link\0");
+        var (linkLines, comparisons) = GitStatusParser.ParseLines("-\t-\tlink\0", links);
+        Check(linkLines.Binary && comparisons.Count == 0, "A binary symlink change must not hash the file it points to.");
         await MonitorAsync();
         await SharingAsync();
         await WslSharingAsync();

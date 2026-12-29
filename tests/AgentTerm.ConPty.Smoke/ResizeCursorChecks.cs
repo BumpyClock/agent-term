@@ -30,9 +30,8 @@ internal static class ResizeCursorChecks
 
     internal static async Task RunAsync()
     {
-        for (var hold = 1; hold <= 3; hold++)
-            foreach (var (from, to) in new (ushort, ushort)[] { (120, 72), (72, 40), (40, 120) })
-                await CheckTextStaysJoined(hold, from, to);
+        foreach (var (from, to) in new (ushort, ushort)[] { (120, 72), (72, 40), (40, 120) })
+            await CheckTextStaysJoined(from, to);
         await CheckEditorStart(from: 40, to: 120, "PS " + new string('a', 86) + "> ");
         await CheckEditorStart(from: 120, to: 72, "PS short> ");
         await CheckIdleResizeDoesNotWait();
@@ -40,27 +39,36 @@ internal static class ResizeCursorChecks
         Console.WriteLine("Resizes during a cursor exchange keep text joined, need no output when idle, always end and deliver the last size.");
     }
 
-    private static async Task CheckTextStaysJoined(int hold, ushort from, ushort to)
+    private static async Task CheckTextStaysJoined(ushort from, ushort to)
     {
         await using var session = await StartAsync(from);
         using var held = new ManualResetEventSlim();
-        using var resized = new ManualResetEventSlim();
-        var reads = 0;
-        session.OutputAvailable += () =>
+        using var resizing = new ManualResetEventSlim();
+        void HoldCursorReply()
         {
-            if (Interlocked.Increment(ref reads) != hold) return;
+            if (!session.CursorReplyPending) return;
             held.Set();
-            resized.Wait(10);
-        };
-        session.Send("l");
-        held.Wait(500);
-        session.Resize(to, 30);
-        resized.Set();
-        await Task.Delay(100);
+            resizing.Wait(TimeSpan.FromSeconds(5));
+            Thread.Sleep(10);
+        }
+        session.OutputAvailable += HoldCursorReply;
+        try
+        {
+            session.Send("l");
+            if (!held.Wait(TimeSpan.FromSeconds(5)) || !session.CursorReplyPending)
+                throw new Exception($"No pending cursor reply before resizing from {from} to {to}.");
+            resizing.Set();
+            session.Resize(to, 30);
+        }
+        finally
+        {
+            session.OutputAvailable -= HoldCursorReply;
+            resizing.Set();
+        }
         session.Send("e");
         var expected = string.Join("\n", (Begin + Fill + End).Chunk(to).Select(row => new string(row)));
         await Wait(session, () => Text(session).Contains(expected),
-            $"text written after a resize to continue where the line ended ({from} to {to} columns, output held after read {hold}). Expected:\n{expected}\nScreen:");
+            $"text written after a resize to continue where the line ended ({from} to {to} columns). Expected:\n{expected}\nScreen:");
     }
 
     // PSReadLine reads its start cell, then the console width. A resize between the two leaves an old cell with the new
