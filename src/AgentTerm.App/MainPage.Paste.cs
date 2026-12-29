@@ -14,34 +14,39 @@ public sealed partial class MainPage
 
     private async Task PasteAsync(TerminalSession session)
     {
-        bool IsCurrentTarget() => _session == session && _state == SessionState.Running && _viewActive && !_surfaceOpen;
-
-        if (!IsCurrentTarget() || _pasteDialogOpen) return;
+        if (!CanPaste(session)) return;
         try
         {
             var content = Clipboard.GetContent();
             if (!content.Contains(StandardDataFormats.Text)) return;
-            var text = await content.GetTextAsync();
-            if (!IsCurrentTarget() || _pasteDialogOpen) return;
-
-            if (!await session.DispatchAsync(owner => owner.TryPasteFromClipboard(text)))
-            {
-                if (!IsCurrentTarget() || _pasteDialogOpen || Terminal.XamlRoot is not { } root) return;
-                _pasteDialogOpen = true;
-                try
-                {
-                    if (!await ConfirmPasteAsync(root, text) || !IsCurrentTarget()) return;
-                    await session.DispatchAsync(owner => owner.TryPasteFromClipboard(text, allowUnsafe: true));
-                }
-                finally
-                {
-                    _pasteDialogOpen = false;
-                    if (IsCurrentTarget()) FocusTerminal();
-                }
-            }
-            if (IsCurrentTarget()) RefreshLocalInput(session);
+            await PasteTextAsync(session, await content.GetTextAsync());
         }
         catch (Exception exception) { ShowClipboardFailure(exception); }
+    }
+
+    private bool CanPaste(TerminalSession session) =>
+        _session == session && _state == SessionState.Running && _viewActive && !_surfaceOpen && !_pasteDialogOpen;
+
+    internal async Task PasteTextAsync(TerminalSession session, string text)
+    {
+        if (!CanPaste(session)) return;
+        if (!await session.DispatchAsync(owner => owner.TryPasteFromClipboard(text)))
+        {
+            if (!CanPaste(session) || Terminal.XamlRoot is not { } root) return;
+            _pasteDialogOpen = true;
+            try
+            {
+                if (!await ConfirmPasteAsync(root, text)) return;
+            }
+            finally
+            {
+                _pasteDialogOpen = false;
+                if (CanPaste(session)) FocusTerminal();
+            }
+            if (!CanPaste(session)) return;
+            await session.DispatchAsync(owner => owner.TryPasteFromClipboard(text, allowUnsafe: true));
+        }
+        if (CanPaste(session)) RefreshLocalInput(session);
     }
 
     private static async Task<bool> ConfirmPasteAsync(XamlRoot root, string text)

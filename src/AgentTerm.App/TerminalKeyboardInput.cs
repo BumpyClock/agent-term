@@ -19,8 +19,7 @@ internal sealed class TerminalKeyboardInput
         Route Route, uint? LayoutCodepoint, bool Forwarded, bool CharacterPending)
     {
         internal TerminalModifiers ConsumedModifiers => Route == Route.Text
-            ? Modifiers & (TerminalModifiers.Shift | TerminalModifiers.Control | TerminalModifiers.Alt)
-            : TerminalModifiers.None;
+            ? Modifiers & (TerminalModifiers.Control | TerminalModifiers.Alt) : TerminalModifiers.None;
     }
 
     private readonly Dictionary<PhysicalKey, PressedKey> _pressed = [];
@@ -115,8 +114,12 @@ internal sealed class TerminalKeyboardInput
     private KeyEvent ForwardCharacter(PhysicalKey physical, PressedKey key, Rune rune)
     {
         _pressed[physical] = key with { Forwarded = true, CharacterPending = false };
+        var consumed = key.ConsumedModifiers;
+        if (key.LayoutCodepoint != rune.Value ||
+            ((key.Modifiers & TerminalModifiers.CapsLock) != 0 && Rune.IsLetter(rune)))
+            consumed |= key.Modifiers & TerminalModifiers.Shift;
         return new KeyEvent(key.Key, key.Modifiers, key.Action, rune.ToString(), physical,
-            key.ConsumedModifiers, key.LayoutCodepoint);
+            consumed, key.LayoutCodepoint);
     }
 
     internal KeyEvent[] Reset()

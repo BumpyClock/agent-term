@@ -21,6 +21,8 @@ internal static class InputGapChecks
 
         Equal("\u001bA", Encode(0x41, new(0x1E, false), TerminalModifiers.Alt | TerminalModifiers.Shift),
             "Layout-free shortcuts still synthesize shifted text");
+        Equal("\x1e", Encode(0x36, new(0x07, false), TerminalModifiers.Control | TerminalModifiers.Shift, layout: '6'),
+            "A shifted dead key still supplies its unshifted Ctrl+6 identity");
         Equal(",", Encode(0x6E, keypadDecimal, numLock, text: ",", layout: ','), "Numeric keypad honors the layout decimal");
         terminal.Write("\x1b[>5u"u8);
         Equal("\x1b[55:47;6u", Encode(0x37, new(0x08, false), TerminalModifiers.Control | TerminalModifiers.Shift,
@@ -28,6 +30,14 @@ internal static class InputGapChecks
         terminal.Write("\x1b[<u"u8);
 
         terminal.Write("\x1b[>1u"u8);
+        var space = new TerminalKeyboardInput.PhysicalKey(0x39, false);
+        keyboard.KeyDown(space, 0x20, TerminalModifiers.Shift, false, TerminalKeyboardInput.Route.Text, ' ');
+        Equal("\x1b[32;2u", Route(keyboard.PendingAscii(space, ' ')!.Value), "Shift+Space is distinct from Space");
+        keyboard.KeyUp(space, TerminalModifiers.None);
+        keyboard.KeyDown(letter, 0x51, TerminalModifiers.Shift | TerminalModifiers.CapsLock, false,
+            TerminalKeyboardInput.Route.Text, 'q');
+        Equal("q", Route(keyboard.Text(letter, "q")!.Value), "Shift still translates a letter under CapsLock");
+        keyboard.KeyUp(letter, TerminalModifiers.None);
         Equal("1", Encode(0x61, keypadOne, numLock, text: "1", layout: '1'), "Kitty numeric keypad text");
         Equal(",", Encode(0x6E, keypadDecimal, numLock, text: ",", layout: ','), "Kitty localized keypad decimal");
         var digit = new TerminalKeyboardInput.PhysicalKey(0x02, false);

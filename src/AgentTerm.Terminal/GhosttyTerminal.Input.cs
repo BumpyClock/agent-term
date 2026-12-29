@@ -64,11 +64,11 @@ public sealed partial class GhosttyTerminal
         if (action != TerminalKeyAction.Release && layoutCodepoint is { } layout)
             (_pressedLayoutCodepoints ??= [])[identity] = layout;
 
-        if (string.IsNullOrEmpty(text) && layoutCodepoint is null && asciiCodepoint != 0 && action != TerminalKeyAction.Release &&
+        if (string.IsNullOrEmpty(text) && asciiCodepoint != 0 && action != TerminalKeyAction.Release &&
             (modifiers & (TerminalModifiers.Control | TerminalModifiers.Alt)) != 0)
         {
-            char logical = (char)asciiCodepoint;
-            text = (shifted ? GetShiftedAscii(logical) : logical).ToString();
+            text = layoutCodepoint is { } logical ? char.ConvertFromUtf32((int)logical) :
+                (shifted ? GetShiftedAscii((char)asciiCodepoint) : (char)asciiCodepoint).ToString();
         }
 
         if (_keyEncoder is null)
